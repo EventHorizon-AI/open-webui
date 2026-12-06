@@ -279,6 +279,35 @@ const parseObject = (text: unknown): Data => {
 	}
 };
 
+// read_file returns an image as a raw binary response, so the backend moves the
+// data URI out to the result's files and leaves one of these summaries as the
+// text result. A text read keeps its {path, content} JSON.
+const isImageReadResult = (name: string, result: string) => {
+	const text = result.trim();
+	return text === '[image]' || text === `${name}: Image file read successfully.`;
+};
+
+const IMAGE_EXTENSIONS = new Set([
+	'png',
+	'jpg',
+	'jpeg',
+	'gif',
+	'webp',
+	'bmp',
+	'svg',
+	'avif',
+	'tiff',
+	'ico',
+	'heic',
+	'heif'
+]);
+
+const isImagePath = (path: string) => {
+	const file = path.split(/[\\/]/).filter(Boolean).pop() ?? '';
+	const dot = file.lastIndexOf('.');
+	return dot > 0 && IMAGE_EXTENSIONS.has(file.slice(dot + 1).toLowerCase());
+};
+
 const lines = (entries: Data[], line: (entry: Data) => string) =>
 	entries.map(line).filter(Boolean).join('\n');
 
@@ -309,10 +338,18 @@ export function terminalView(item: OutputItem, result: string): AgentView | null
 				exitCode: exitCode(data.exit_code)
 			};
 		}
-		case 'read_file':
+		case 'read_file': {
+			// An image read has no content: its result is the backend's summary
+			// while the image itself arrives in the result's files.
+			if (path && !shaped('content', 'path')) {
+				return isImagePath(path) && isImageReadResult(item.name ?? '', result)
+					? { kind: 'read', paths: [path], output: result.trim() }
+					: null;
+			}
 			return path && shaped('content', 'path')
 				? { kind: 'read', paths: [path], output: str(data.content) }
 				: null;
+		}
 		case 'grep_search':
 			return args.query && shaped('matches')
 				? {
