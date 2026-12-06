@@ -266,7 +266,7 @@
 								}
 							}}
 						>
-							<Clip />
+							<Clip className="size-4 shrink-0" />
 
 							<div class="line-clamp-1">{$i18n.t('Upload Files')}</div>
 						</button>
@@ -281,7 +281,7 @@
 								tab = 'capture';
 							}}
 						>
-							<Viewfinder />
+							<Viewfinder className="size-4 shrink-0" />
 							<div class="flex items-center w-full justify-between">
 								<div>{$i18n.t('Capture')}</div>
 								<div class="text-base-500"><ChevronRight /></div>
@@ -298,7 +298,7 @@
 								tab = 'attachments';
 							}}
 						>
-							<DocumentDuplicate />
+							<DocumentDuplicate className="size-4 shrink-0" />
 							<div class="flex items-center w-full justify-between">
 								<div>{$i18n.t('Attachments')}</div>
 								<div class="text-base-500"><ChevronRight /></div>
