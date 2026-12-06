@@ -94,6 +94,18 @@ from open_webui.utils.chat import generate_chat_completion
 from open_webui.utils.chat_id import is_saved_chat_id, is_temporary_chat_id
 from open_webui.utils.code_interpreter import execute_code_jupyter
 from open_webui.utils.context_compaction import apply_summary_checkpoint, compact_messages, split_messages
+from open_webui.utils.context_update import (
+    CONTEXT_UPDATE_NOTE,
+    CONTEXT_UPDATE_TOOL,
+    SKILLS_INSTRUCTION,
+    UPDATE_SECTION_ORDER,
+    context_update_output,
+    context_update_section,
+    fold_context_updates,
+    leading_context_update_pair,
+    memory_update_items,
+    update_item_key,
+)
 from open_webui.utils.files import (
     convert_markdown_base64_images,
     get_file_url_from_base64,
@@ -132,7 +144,9 @@ from open_webui.utils.misc import (
     get_system_message,
     is_empty_reply,
     is_raster_image_content_type,
+    is_tool_result_error,
     merge_system_messages,
+    output_id,
     prepend_to_first_user_message_content,
     set_last_user_message_content,
     strip_empty_content_blocks,
@@ -210,48 +224,6 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 
 logging.basicConfig(stream=sys.stdout, level=GLOBAL_LOG_LEVEL)
 log = logging.getLogger(__name__)
-
-
-def _is_tool_result_error(value: Any) -> bool:
-    if isinstance(value, str):
-        text = value.strip().lower()
-        if (
-            text.startswith('error:')
-            or text.startswith('exception:')
-            or text.startswith('traceback')
-            or text.startswith('http error!')
-        ):
-            return True
-
-    parsed = value
-    while isinstance(parsed, str):
-        try:
-            parsed = JSONCodec.loads(parsed)
-        except (JSONCodec.JSONDecodeError, TypeError, ValueError):
-            break
-
-    if not isinstance(parsed, dict):
-        return False
-
-    error = parsed.get('error')
-    if isinstance(error, str):
-        has_error = bool(error.strip())
-    else:
-        has_error = isinstance(error, (dict, list)) and bool(error)
-    if has_error:
-        return True
-
-    status = parsed.get('status')
-    if isinstance(status, str) and status.strip().lower() in {'error', 'failed'}:
-        return True
-
-    if parsed.get('success') is False or parsed.get('ok') is False:
-        message = parsed.get('message')
-        return has_error or (
-            bool(message.strip()) if isinstance(message, str) else isinstance(message, (dict, list)) and bool(message)
-        )
-
-    return False
 
 
 def normalize_messages_for_model(form_data: dict) -> dict:
@@ -356,11 +328,6 @@ def _start_tag_pattern(start_tag: str) -> str:
     if start_tag.startswith('<') and start_tag.endswith('>'):
         return rf'<{re.escape(start_tag[1:-1])}(\s.*?)?>'
     return re.escape(start_tag)
-
-
-def output_id(prefix: str) -> str:
-    """Generate OR-style ID: prefix + 24-char hex UUID."""
-    return f'{prefix}_{uuid4().hex[:24]}'
 
 
 def build_machine_file_tool_result(
@@ -2348,8 +2315,12 @@ async def process_chat_payload(request, form_data, user, metadata, model):
             ):
                 form_data['messages'], context_summary, _ = await compact_history(form_data.get('messages', []), None)
                 if context_summary:
-                    form_data['messages'] = add_or_update_system_message(
-                        f'[CONVERSATION SUMMARY]\n{context_summary}', form_data['messages'], append=True
+                    # Same shape the tool loop injects when it compacted
+                    # mid-turn: its own system message right after the prompt,
+                    # so the replayed prefix keeps matching what was cached.
+                    form_data['messages'].insert(
+                        1 if form_data.get('messages') and form_data['messages'][0].get('role') == 'system' else 0,
+                        {'role': 'system', 'content': f'[CONVERSATION SUMMARY]\n{context_summary}'},
                     )
             else:
                 compaction_messages = form_data.get('messages', [])
@@ -2412,17 +2383,6 @@ async def process_chat_payload(request, form_data, user, metadata, model):
             CONTEXT_UPDATE_NOTE,
             form_data.get('messages', []),
             append=True,
-        )
-
-    # The compaction summary sits as its own system message, right after the
-    # first system message — the exact shape the tool loop injected when it
-    # compacted mid-turn. Matching that placement keeps the replayed prefix
-    # identical to what the provider cached during the turn, so prompt caching
-    # survives the compaction boundary.
-    if context_summary:
-        form_data['messages'].insert(
-            1 if form_data.get('messages') and form_data['messages'][0].get('role') == 'system' else 0,
-            {'role': 'system', 'content': f'[CONVERSATION SUMMARY]\n{context_summary}'},
         )
 
     form_data = await convert_url_images_to_base64(form_data, user=user)
@@ -2816,7 +2776,7 @@ async def process_chat_payload(request, form_data, user, metadata, model):
         elif skill_items:
             skill_manifest = '\n'.join(skill_items.values())
             form_data['messages'] = add_or_update_system_message(
-                f'{_SKILLS_INSTRUCTION}\n\n<available_skills>\n{skill_manifest}</available_skills>',
+                f'{SKILLS_INSTRUCTION}\n\n<available_skills>\n{skill_manifest}</available_skills>',
                 form_data['messages'],
                 append=True,
             )
@@ -3012,7 +2972,7 @@ async def process_chat_payload(request, form_data, user, metadata, model):
                     if item.get('source'):
                         attrs += f' source="{escape(str(item["source"]), quote=True)}"'
                     tag = f'<knowledge {attrs}/>'
-                    knowledge_items[_update_item_key('attached_knowledge', tag)] = tag
+                    knowledge_items[update_item_key('attached_knowledge', tag)] = tag
 
                 if not metadata.get('assistant_message_id'):
                     context_items['attached_knowledge'] = knowledge_items
@@ -3196,8 +3156,16 @@ async def process_chat_payload(request, form_data, user, metadata, model):
             log.exception('Context compaction failed; continuing with full chat history')
 
         if context_summary:
-            summary_content = f'[CONVERSATION SUMMARY]\n{context_summary}'
-            form_data['messages'] = add_or_update_system_message(summary_content, form_data['messages'], append=True)
+            # Single injection point for the summary: it is either the
+            # checkpoint-replayed copy from above or a fresher one produced by
+            # the compaction run here. normalize() has already merged the
+            # system messages into one, so this appends the block to its tail
+            # — the same shape the tool loop's compaction-era request carries
+            # (its standalone summary message merges the same way), and the
+            # next turn's replayed prefix keeps matching the cached one.
+            form_data['messages'] = add_or_update_system_message(
+                f'[CONVERSATION SUMMARY]\n{context_summary}', form_data['messages'], append=True
+            )
 
     metadata['context_summary'] = context_summary
 
@@ -3244,238 +3212,6 @@ async def process_chat_payload(request, form_data, user, metadata, model):
     return form_data, metadata, events, False
 
 
-def hidden_tool_result(name: str, result: str) -> list[dict]:
-    """Use ordinary saved tool output for internal context without displaying it in chat."""
-    call_id = output_id('fc')
-    return [
-        {
-            'type': 'function_call',
-            'id': call_id,
-            'call_id': call_id,
-            'name': name,
-            'hidden': True,
-            'arguments': '{}',
-            'status': 'completed',
-        },
-        {
-            'type': 'function_call_output',
-            'id': output_id('fco'),
-            'call_id': call_id,
-            'output': [{'type': 'input_text', 'text': result}],
-            'status': 'completed',
-        },
-    ]
-
-
-CONTEXT_UPDATE_TOOL = 'context_update'
-
-# Context updates are delivered as hidden context_update tool
-# calls so replayed history stays identical across turns. Each call carries one
-# <section> per context source: the first delivery holds the full item list and
-# later ones hold only the change (<added>/<removed>).
-UPDATE_SECTION_ORDER = ('available_skills', 'attached_knowledge', 'recalled_memories')
-
-_UPDATE_ITEM_TAGS = {
-    'available_skills': 'skill',
-    'attached_knowledge': 'knowledge',
-    'recalled_memories': 'memory',
-}
-_UPDATE_ITEM_PATTERNS = {
-    'available_skills': re.compile(r'<skill>.*?</skill>', re.DOTALL),
-    'attached_knowledge': re.compile(r'<knowledge\b[^>]*/>'),
-    'recalled_memories': re.compile(r'<memory\b[^>]*>.*?</memory>', re.DOTALL),
-}
-
-_SKILLS_INSTRUCTION = (
-    'The following skills provide specialized instructions for specific tasks.\n'
-    "When a task matches a skill's description, call the view_skill tool\n"
-    "with the skill's id to load its full instructions."
-)
-
-# A section's standing instruction sits above its tag in every injection.
-# It is stored as plain text and wrapped in an <instructions> tag at
-# delivery time, so the no-skill-tools branch can keep using the raw line.
-# The fold only extracts item tags inside the section, so the preamble
-# never pollutes the added/removed diff — and a full re-injection after
-# compaction restores it automatically.
-_UPDATE_SECTION_PREAMBLES = {
-    'available_skills': _SKILLS_INSTRUCTION,
-}
-
-
-def _section_preamble(section: str) -> str | None:
-    """Plain instruction text wrapped in an <instructions> tag, or None."""
-    text = _UPDATE_SECTION_PREAMBLES.get(section)
-    if text is None:
-        return None
-    return f'<instructions>\n{text}\n</instructions>'
-
-
-CONTEXT_UPDATE_NOTE = (
-    '## Context Updates\n\n'
-    'Available skills, attached knowledge, and recalled memories are part of the system prompt.\n'
-    f'The system injects a hidden `{CONTEXT_UPDATE_TOOL}` tool call automatically whenever '
-    'this context is first provided or changes mid-conversation: the first injection carries the '
-    'full context, and later injections describe only what changed.\n'
-    'Treat injected sections as current system prompt and follow them; anything not mentioned '
-    'as added, changed, or removed remains in effect.\n'
-    'For recalled memories, removal only means the memory is no longer part of the recalled '
-    'context — memories are never deleted through this tool.'
-)
-
-
-def context_update_output(sections: list[str], content_by_section: dict[str, str]) -> list[dict]:
-    """Describe context updates in one hidden tool call."""
-    parts = []
-    for name in sections:
-        # A section's standing instruction sits in front of its tag, on every
-        # injection, so each delivery is self-contained.
-        preamble = _section_preamble(name)
-        if preamble:
-            parts.append(preamble + '\n\n')
-        parts.append(f'<{name}>\n{content_by_section[name]}\n</{name}>\n')
-    return hidden_tool_result(CONTEXT_UPDATE_TOOL, ''.join(parts).rstrip('\n'))
-
-
-def memory_update_items(recalled: list[dict] | None) -> dict[str, str]:
-    """Keyed <memory> elements for a recall run; empty when nothing was recalled."""
-    if not recalled:
-        return {}
-    items = {}
-    for item in recalled:
-        label = html.escape(str(item.get('label') or ''), quote=False)
-        # Recall hits normally carry their memory id; label hashes stand in for
-        # the rare vector stores that do not return ids.
-        key = str(item.get('id') or hashlib.sha1(label.encode()).hexdigest()[:16])
-        memory_type = html.escape(str(item.get('type') or 'context'), quote=True)
-        items[key] = f'<memory id="{key}" type="{memory_type}">{label}</memory>'
-    return items
-
-
-def _update_item_key(section: str, element: str) -> str | None:
-    if section == 'available_skills':
-        match = re.search(r'<id>(.*?)</id>', element, re.DOTALL)
-        return match.group(1).strip() if match else None
-    match = re.search(r'\bid="([^"]*)"', element)
-    if not match:
-        return None
-    item_id = match.group(1)
-    if section == 'attached_knowledge':
-        type_match = re.search(r'\btype="([^"]*)"', element)
-        return f'{type_match.group(1)}:{item_id}' if type_match else item_id
-    return item_id
-
-
-def _extract_update_items(section: str, text: str) -> dict[str, str]:
-    """Keyed items parsed from a section's baseline or <added> block."""
-    items = {}
-    for match in _UPDATE_ITEM_PATTERNS[section].finditer(text):
-        element = match.group(0).strip()
-        key = _update_item_key(section, element)
-        if key:
-            items[key] = element
-    return items
-
-
-def _update_section_text(content: str, section: str) -> str | None:
-    match = re.search(rf'<{section}>(.*?)</{section}>', content, re.DOTALL)
-    return match.group(1) if match else None
-
-
-def _context_update_results(messages: list[dict]) -> list[str]:
-    """Output texts of every completed context_update call in replayed history, in order."""
-    pending = {}
-    results = []
-    for message in messages or []:
-        for call in message.get('tool_calls') or []:
-            function = call.get('function')
-            if isinstance(function, dict) and call.get('id'):
-                pending[call['id']] = function
-        function = pending.pop(message.get('tool_call_id'), None)
-        if function and function.get('name') == CONTEXT_UPDATE_TOOL:
-            text = message.get('content')
-            if isinstance(text, str) and text and not _is_tool_result_error(text):
-                results.append(text)
-    return results
-
-
-def fold_context_updates(messages: list[dict]) -> tuple[dict[str, dict[str, str]], set[str]]:
-    """Fold every context_update output in replayed history into per-section item state.
-
-    Returns the effective item state per section plus the sections that received
-    a full baseline — deltas alone cannot stand in for one, so a section without
-    a baseline (for example after compaction dropped it) gets a fresh baseline.
-    Unparsable output only resets that one section to unknown.
-    """
-    state: dict[str, dict[str, str]] = {}
-    baselines: set[str] = set()
-    for content in _context_update_results(messages):
-        for section in UPDATE_SECTION_ORDER:
-            text = _update_section_text(content, section)
-            if text is None:
-                continue
-            try:
-                added = re.search(r'<added>(.*?)</added>', text, re.DOTALL)
-                removed = re.search(r'<removed>(.*?)</removed>', text, re.DOTALL)
-                if added is None and removed is None:
-                    state[section] = _extract_update_items(section, text)
-                    baselines.add(section)
-                    continue
-                items = state.setdefault(section, {})
-                if added is not None:
-                    items.update(_extract_update_items(section, added.group(1)))
-                if removed is not None:
-                    for key in _removed_update_keys(section, removed.group(1)):
-                        items.pop(key, None)
-            except Exception:
-                log.debug('Failed to fold context_update section %s', section, exc_info=True)
-    return state, baselines
-
-
-def _removed_update_keys(section: str, text: str) -> list[str]:
-    if section == 'available_skills':
-        return [key.strip() for key in re.findall(r'<skill>\s*<id>(.*?)</id>\s*</skill>', text, re.DOTALL)]
-    tag = _UPDATE_ITEM_TAGS[section]
-    return re.findall(rf'<{tag}\b[^>]*\bid="([^"]*)"[^>]*/>', text)
-
-
-def _removed_update_marker(section: str, key: str) -> str:
-    tag = _UPDATE_ITEM_TAGS[section]
-    if section == 'available_skills':
-        return f'<{tag}><id>{key}</id></{tag}>'
-    return f'<{tag} id="{key}"/>'
-
-
-def context_update_section(
-    section: str,
-    items: dict[str, str],
-    state: dict[str, dict[str, str]],
-    baselines: set[str],
-) -> tuple[str, str] | None:
-    """Diff a section's current items against what the model last received.
-
-    The first delivery carries the full baseline; later ones carry only the
-    change, so unchanged content is never re-sent. Removal-only changes are
-    also reported, where the old code stayed silent and left stale context.
-    """
-    previous = state.get(section)
-    if section not in baselines or previous is None:
-        if not items:
-            return None
-        return (section, '\n'.join(items.values()))
-    added = {key: item for key, item in items.items() if previous.get(key) != item}
-    removed = sorted(key for key in previous if key not in items)
-    if not added and not removed:
-        return None
-    blocks = []
-    if added:
-        blocks.append('<added>\n' + '\n'.join(added.values()) + '\n</added>')
-    if removed:
-        markers = ''.join(_removed_update_marker(section, key) for key in removed)
-        blocks.append(f'<removed>\n{markers}\n</removed>')
-    return (section, '\n'.join(blocks))
-
-
 async def preload_skills(messages: list[dict], skill_ids: set[str], tool: dict | None) -> list[dict]:
     """Record explicit activation as ordinary tool history for saved and temporary chats."""
     if not tool or not skill_ids:
@@ -3483,7 +3219,7 @@ async def preload_skills(messages: list[dict], skill_ids: set[str], tool: dict |
     completed = {
         message.get('tool_call_id')
         for message in messages
-        if message.get('role') == 'tool' and not _is_tool_result_error(message.get('content', ''))
+        if message.get('role') == 'tool' and not is_tool_result_error(message.get('content', ''))
     }
     loaded = set()
     for message in messages:
@@ -3498,7 +3234,7 @@ async def preload_skills(messages: list[dict], skill_ids: set[str], tool: dict |
     for skill_id in sorted(skill_ids - loaded):
         result = await tool['callable'](id=skill_id)
         call_id = output_id('fc')
-        status = 'failed' if _is_tool_result_error(result) else 'completed'
+        status = 'failed' if is_tool_result_error(result) else 'completed'
         output.extend(
             [
                 {
@@ -3638,7 +3374,7 @@ async def execute_tool_call(form_data, metadata, event_caller, tool_call, histor
             tool_call['duration'] = time.perf_counter() - started
     except Exception as e:
         result = {'error': str(e)}
-    tool_call['status'] = 'failed' if _is_tool_result_error(result) else 'completed'
+    tool_call['status'] = 'failed' if is_tool_result_error(result) else 'completed'
     return params, result, tool, tool_type
 
 
@@ -3751,7 +3487,7 @@ async def resume_tool_calls(request, form_data, user, model, metadata, message) 
                 event_emitter,
             )
             output_parts = [{'type': 'input_text', 'text': content}]
-            item['status'] = 'failed' if _is_tool_result_error(content) else 'completed'
+            item['status'] = 'failed' if is_tool_result_error(content) else 'completed'
             display_files = []
             for file_item in files:
                 if file_item.get('type') == 'image' and file_item.get('url', '').startswith('data:'):
@@ -6856,7 +6592,7 @@ async def streaming_chat_response_handler(response, ctx):
                     for result in results:
                         output_parts = [{'type': 'input_text', 'text': result.get('content', '')}]
                         local_output_status = (
-                            'failed' if _is_tool_result_error(result.get('content', '')) else 'completed'
+                            'failed' if is_tool_result_error(result.get('content', '')) else 'completed'
                         )
                         result_status_by_call_id[result.get('tool_call_id', '')] = local_output_status
 
@@ -7045,17 +6781,22 @@ async def streaming_chat_response_handler(response, ctx):
                                         idx for idx, message in enumerate(messages) if message.get('role') != 'system'
                                     )
                                     turn_level = messages[checkpoint].get('role') == 'user'
-                                    if user_prompt is not None:
-                                        messages = [message for message in messages if message is not user_prompt]
+                                    if user_prompt is not None and not any(
+                                        message is user_prompt for message in messages
+                                    ):
+                                        # Only a mid-turn cut can drop the task message
+                                        # (its boundary sits after it); re-pin it at the
+                                        # head. A turn-level cut retains it in place —
+                                        # hoisting it in front of the retained history
+                                        # would reorder the request and break the
+                                        # provider prefix cache the next turn replays.
                                         messages.insert(
                                             1 if messages and messages[0].get('role') == 'system' else 0,
                                             dict(user_prompt),
                                         )
-                                        checkpoint = next(
-                                            idx
-                                            for idx, message in enumerate(messages)
-                                            if message.get('role') != 'system'
-                                        )
+                                    checkpoint = next(
+                                        idx for idx, message in enumerate(messages) if message.get('role') != 'system'
+                                    )
                                     messages[checkpoint] = {**messages[checkpoint], 'contextSummary': context_summary}
                                     new_form_data['messages'] = get_request_messages(messages)
                                     # A turn-level fallback cut anchors on a user
@@ -7086,37 +6827,33 @@ async def streaming_chat_response_handler(response, ctx):
                                         )
                                         await emit_output()
 
-                                    # Mid-turn compaction may have cut the
-                                    # context-updates baseline. Fold the cut
-                                    # history and re-state the full context
-                                    # once for the remaining steps of the turn.
+                                    # A mid-turn cut removes the turn's leading
+                                    # context_update pair; replay it at the head
+                                    # of the turn's assistant messages. Turns
+                                    # that opened without one stay without one.
                                     context_items = metadata.get('context_items') or {}
-                                    if context_items:
+                                    if context_items and not turn_level:
                                         folded_context, context_baselines = fold_context_updates(
                                             new_form_data['messages']
                                         )
-                                        context_updates = {}
-                                        for section in UPDATE_SECTION_ORDER:
-                                            if section not in context_items:
-                                                continue
-                                            update = context_update_section(
-                                                section, context_items[section], folded_context, context_baselines
-                                            )
-                                            if update:
-                                                context_updates[update[0]] = update[1]
-                                        if context_updates:
-                                            context_pair = context_update_output(
-                                                [name for name in UPDATE_SECTION_ORDER if name in context_updates],
-                                                context_updates,
-                                            )
-                                            output.extend(context_pair)
-                                            messages.extend(
-                                                convert_output_to_messages(
-                                                    context_pair, raw=True, reasoning_format=get_reasoning_format(model)
+                                        if any(section not in context_baselines for section in context_items):
+                                            leading_pair = leading_context_update_pair(full_output())
+                                            if leading_pair:
+                                                insert_at = next(
+                                                    (
+                                                        idx
+                                                        for idx, message in enumerate(messages)
+                                                        if message.get('role') == 'assistant'
+                                                    ),
+                                                    None,
                                                 )
-                                            )
-                                            new_form_data['messages'] = get_request_messages(messages)
-                                            await emit_output()
+                                                if insert_at is not None:
+                                                    messages[insert_at:insert_at] = convert_output_to_messages(
+                                                        leading_pair,
+                                                        raw=True,
+                                                        reasoning_format=get_reasoning_format(model),
+                                                    )
+                                                    new_form_data['messages'] = get_request_messages(messages)
                             except Exception:
                                 if item:
                                     item['status'] = 'failed'

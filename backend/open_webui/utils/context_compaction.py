@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from open_webui.models.chats import Chats
 from open_webui.models.config import Config
 from open_webui.utils.chat_id import is_saved_chat_id
+from open_webui.utils.context_update import leading_context_update_pair
 from open_webui.utils.json_codec import JSONCodec
 from open_webui.utils.misc import (
     convert_output_to_messages,
@@ -348,6 +349,21 @@ def _get_context_summary_from_message(message: dict) -> str | None:
     return value if isinstance(value, str) and value.strip() else None
 
 
+def _leading_system_messages(messages: list[dict]) -> list[dict]:
+    """Chain-head system messages that survive summary trimming.
+
+    The summary replaces history, not the prompt: the next request must
+    rebuild the same system head — user system prompt plus everything the
+    payload step appends to it — or the provider prefix cache breaks.
+    """
+    head = []
+    for message in messages:
+        if message.get('role') != 'system':
+            break
+        head.append(message)
+    return head
+
+
 def _apply_latest_summary_checkpoint(messages: list[dict]) -> tuple[list[dict], str | None]:
     for idx in range(len(messages) - 1, -1, -1):
         message = messages[idx]
@@ -358,7 +374,7 @@ def _apply_latest_summary_checkpoint(messages: list[dict]) -> tuple[list[dict], 
                     [{**message, 'contextSummary': None, 'context_summary': None}]
                 )
                 message = {**message, 'output': trimmed_message['output']}
-            return [message, *messages[idx + 1 :]], value
+            return [*_leading_system_messages(messages[:idx]), message, *messages[idx + 1 :]], value
 
         marker = next(
             (
@@ -389,13 +405,21 @@ def _apply_latest_summary_checkpoint(messages: list[dict]) -> tuple[list[dict], 
             else:
                 while start and output[start - 1].get('type') != 'function_call_output':
                     start -= 1
+                trimmed = [item for item in output[start:] if item.get('type') != 'open_webui:context_compaction']
+                # The cut also removed the turn's leading context_update pair.
+                # Keep it ahead of the retained calls so the next request
+                # replays the compaction-era request verbatim — leading pair,
+                # retained calls, closing message — and the provider prefix
+                # cache survives the turn boundary.
+                leading = leading_context_update_pair(output[:start])
+                if leading:
+                    trimmed = [*leading, *trimmed]
                 return [
+                    *_leading_system_messages(messages[:cut_idx]),
                     *messages[max(0, cut_idx - 1) : cut_idx],
                     {
                         **messages[cut_idx],
-                        'output': [
-                            item for item in output[start:] if item.get('type') != 'open_webui:context_compaction'
-                        ],
+                        'output': trimmed,
                     },
                     *messages[cut_idx + 1 :],
                 ], marker['summary']
