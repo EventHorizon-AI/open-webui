@@ -41,6 +41,8 @@
 
 	/** Animate the dropdown open/close */
 	export let animate = true;
+	export let role: 'menu' | 'dialog' = 'menu';
+	export let ariaLabel: string | undefined = undefined;
 
 	let triggerEl: HTMLElement | null = null;
 	let triggerControl: HTMLElement | null = null;
@@ -51,6 +53,7 @@
 	let settleTimers: number[] = [];
 	let resolvedMaxHeight = maxHeight ?? DEFAULT_MAX_HEIGHT;
 	let lastContentHeight = 0;
+	let heightConstrained = false;
 
 	/** Svelte action: moves the node to document.body and keeps it positioned as it resizes */
 	function portal(node: HTMLElement) {
@@ -65,13 +68,25 @@
 		resizeObserver.observe(node);
 
 		// Items can render after the menu opens, e.g. an async list.
-		const mutationObserver = new MutationObserver(markMenuItems);
-		mutationObserver.observe(node, { childList: true, subtree: true });
+		const mutationObserver = role === 'menu' ? new MutationObserver(markMenuItems) : null;
+		mutationObserver?.observe(node, { childList: true, subtree: true });
+
+		// Only an open menu listens on the window; long lists hold many closed ones.
+		window.addEventListener('click', handleOutsideInteraction, true);
+		window.addEventListener('dragstart', handleOutsideInteraction, true);
+		window.addEventListener('keydown', handleKeydown);
+		window.addEventListener('scroll', positionContent, true);
+		window.addEventListener('resize', positionContent);
 
 		return {
 			destroy() {
 				resizeObserver.disconnect();
-				mutationObserver.disconnect();
+				mutationObserver?.disconnect();
+				window.removeEventListener('click', handleOutsideInteraction, true);
+				window.removeEventListener('dragstart', handleOutsideInteraction, true);
+				window.removeEventListener('keydown', handleKeydown);
+				window.removeEventListener('scroll', positionContent, true);
+				window.removeEventListener('resize', positionContent);
 				lastContentHeight = 0;
 				if (node.parentNode) {
 					node.parentNode.removeChild(node);
@@ -86,7 +101,7 @@
 		triggerControl = node.querySelector<HTMLElement>(
 			'button, a[href], [tabindex]:not([tabindex="-1"])'
 		);
-		triggerControl?.setAttribute('aria-haspopup', 'true');
+		triggerControl?.setAttribute('aria-haspopup', role === 'dialog' ? 'dialog' : 'true');
 		triggerControl?.setAttribute('aria-expanded', String(expanded));
 		function handleClick(e: MouseEvent) {
 			e.preventDefault();
@@ -161,7 +176,14 @@
 			contentEl.style.bottom = 'auto';
 		}
 
-		if (align === 'end') {
+		const availableHeight = Math.max(0, openAbove ? spaceAbove : spaceBelow);
+		heightConstrained = contentHeight > availableHeight;
+		if (heightConstrained) {
+			resolvedMaxHeight = `min(${effectiveMaxHeight}, ${availableHeight}px)`;
+		}
+
+		// `align` is logical: in RTL, start is the trigger's right edge.
+		if ((align === 'end') !== (document.documentElement.dir === 'rtl')) {
 			let right = window.innerWidth - rect.right;
 			// Shift if overflowing left edge
 			const contentWidth = contentEl.offsetWidth || 0;
@@ -213,7 +235,8 @@
 			? rect.top - constrainedHeight - sideOffset
 			: rect.bottom + sideOffset;
 		const contentWidth = Math.max(contentEl.scrollWidth || 0, contentEl.offsetWidth || 0);
-		const preferredLeft = align === 'end' && contentWidth ? rect.right - contentWidth : rect.left;
+		const alignRight = (align === 'end') !== (document.documentElement.dir === 'rtl');
+		const preferredLeft = alignRight && contentWidth ? rect.right - contentWidth : rect.left;
 		const maxLeft = contentWidth ? viewportRight - contentWidth - pad : preferredLeft;
 
 		const top = Math.max(
@@ -229,10 +252,10 @@
 		}
 		contentEl.style.left = `${Math.max(viewport.left + pad, Math.min(preferredLeft, maxLeft))}px`;
 		contentEl.style.right = 'auto';
-		resolvedMaxHeight =
-			contentHeight > availableHeight
-				? `min(${effectiveMaxHeight}, ${availableHeight}px)`
-				: effectiveMaxHeight;
+		heightConstrained = contentHeight > availableHeight;
+		resolvedMaxHeight = heightConstrained
+			? `min(${effectiveMaxHeight}, ${availableHeight}px)`
+			: effectiveMaxHeight;
 		contentEl.style.maxHeight = resolvedMaxHeight;
 	}
 
@@ -269,7 +292,7 @@
 
 	async function afterOpen() {
 		await tick();
-		markMenuItems();
+		if (role === 'menu') markMenuItems();
 		positionContent();
 
 		// Re-check after transition renders real dimensions
@@ -284,13 +307,11 @@
 			const firstControl = contentEl?.querySelector<HTMLElement>(
 				'button:not([disabled]), a[href], input'
 			);
-			(
-				(firstControl?.matches('input')
-					? firstControl
-					: contentEl?.querySelector<HTMLElement>('[role^="menuitem"]:not([disabled])')) ??
-				firstControl ??
-				contentEl
-			)?.focus();
+			const firstMenuItem =
+				role === 'menu' && !firstControl?.matches('input')
+					? contentEl?.querySelector<HTMLElement>('[role^="menuitem"]:not([disabled])')
+					: null;
+			(firstMenuItem ?? firstControl ?? contentEl)?.focus();
 		}
 	}
 
@@ -307,7 +328,10 @@
 
 	export const openWithFocus = () => openDropdown(true);
 
-	function closeDropdown(restoreFocus = !!contentEl?.contains(document.activeElement)) {
+	// Submenus can be portaled outside contentEl.
+	function closeDropdown(
+		restoreFocus = !!document.activeElement?.closest('[role="menu"], [data-dropdown]')
+	) {
 		if (!show) return;
 		show = false;
 		onOpenChange(false);
@@ -350,7 +374,9 @@
 		// Submenus, listboxes and modals can be portaled outside contentEl.
 		const portaled =
 			event.target instanceof Element
-				? event.target.closest('[role="menu"], [role="listbox"], [aria-modal="true"]')
+				? event.target.closest(
+						'[role="menu"], [role="listbox"], [aria-modal="true"], [data-dropdown]'
+					)
 				: null;
 		if (portaled && !portaled.contains(triggerEl)) return;
 		if (isClick) {
@@ -361,6 +387,7 @@
 	}
 
 	function handleKeydown(event: KeyboardEvent) {
+		if (event.isComposing || event.keyCode === 229) return;
 		if (event.key === 'Escape' && show) {
 			closeDropdown();
 		}
@@ -410,19 +437,11 @@
 	});
 </script>
 
-<svelte:window
-	on:click|capture={handleOutsideInteraction}
-	on:dragstart|capture={handleOutsideInteraction}
-	on:keydown={handleKeydown}
-	on:scroll|capture={positionContent}
-	on:resize={positionContent}
-/>
-
 <span
 	use:trigger={show}
 	style="display: contents; cursor: pointer;"
 	role={triggerControl ? undefined : 'button'}
-	aria-haspopup={triggerControl ? undefined : 'true'}
+	aria-haspopup={triggerControl ? undefined : role === 'dialog' ? 'dialog' : 'true'}
 	aria-expanded={triggerControl ? undefined : show}
 >
 	<slot />
@@ -433,8 +452,10 @@
 	<div
 		use:portal
 		bind:this={contentEl}
-		class="no-drag-region {contentClass}"
-		role="menu"
+		data-dropdown
+		class="no-drag-region {heightConstrained ? 'overflow-y-auto' : ''} {contentClass}"
+		{role}
+		aria-label={ariaLabel}
 		tabindex="-1"
 		style:max-height={resolvedMaxHeight}
 		style:overflow-y="auto"

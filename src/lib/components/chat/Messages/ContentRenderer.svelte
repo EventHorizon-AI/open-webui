@@ -92,6 +92,10 @@
 	export let topPadding = false;
 	export let allowEmbeds = false;
 	export let allowToolApproval = false;
+	/** @type {number | null} */
+	export let responseStartedAt = null;
+	/** @type {number | null} */
+	export let responseEndedAt = null;
 
 	export let onSave = (e) => {};
 	export let onSourceClick = (e) => {};
@@ -231,6 +235,7 @@
 	};
 
 	const keydownHandler = (e) => {
+		if (e.isComposing || e.keyCode === 229) return;
 		if (e.key === 'Escape') {
 			closeFloatingButtons();
 		}
@@ -286,6 +291,8 @@
 			{done}
 			{allowEmbeds}
 			{allowToolApproval}
+			{responseStartedAt}
+			{responseEndedAt}
 			{editCodeBlock}
 			{topPadding}
 			{sourceIds}
@@ -307,10 +314,7 @@
 				target_type: 'chat_message',
 				target_id: messageId,
 				surface_id: 'content',
-				// Only the comment flow (gated on `done` below) consumes the hash;
-				// skipping it while streaming avoids hashing the whole growing
-				// content string per token.
-				content_hash: done ? contentHash(content ?? '') : '',
+				content_hash: () => contentHash(content ?? ''),
 				enabled: done && !compactPreview && !!chatId,
 				toolbar_id: floatingButtons ? `floating-buttons-${id}` : undefined
 			}}
@@ -366,7 +370,7 @@
 					target_type: 'chat_message',
 					target_id: messageId,
 					surface_id: 'content',
-					content_hash: done ? contentHash(content ?? '') : '',
+					content_hash: () => contentHash(content ?? ''),
 					enabled: done && !compactPreview && !!chatId,
 					toolbar_id: floatingButtons ? `floating-buttons-${id}` : undefined
 				}}

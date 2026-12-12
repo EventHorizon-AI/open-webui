@@ -31,10 +31,6 @@
 	import { copyToClipboard, unescapeHtml } from '$lib/utils';
 	import { resolveChatMessageToolCall } from '$lib/apis/chats';
 
-	import dayjs from '$lib/dayjs';
-	import dayjsDuration from 'dayjs/plugin/duration';
-	import dayjsRelativeTime from 'dayjs/plugin/relativeTime';
-
 	import { WEBUI_BASE_URL } from '$lib/constants';
 	import { settings } from '$lib/stores';
 	import { toast } from 'svelte-sonner';
@@ -53,11 +49,7 @@
 	import HtmlToken from './HTMLToken.svelte';
 	import Clipboard from '$lib/components/icons/Clipboard.svelte';
 	import ColonFenceBlock from './ColonFenceBlock.svelte';
-	import { buildMarkdownDisplayTokens, isGroupableDetailToken } from './markdownDisplayTokens';
-	import { getDetailsDurationSeconds, getDetailCallCount } from '../structuredOutput';
-
-	dayjs.extend(dayjsDuration);
-	dayjs.extend(dayjsRelativeTime);
+	import { buildMarkdownDisplayTokens } from './markdownDisplayTokens';
 
 	export let id: string;
 	export let chatId = '';
@@ -123,57 +115,6 @@
 		}
 	};
 
-	// Keep dayjs' duration humanization in the active UI language, the same way
-	// Collapsible does for reasoning durations.
-	const loadDayjsLocale = (locales: readonly string[] | undefined) => {
-		if (!locales?.length) return;
-		for (const locale of locales) {
-			try {
-				dayjs.locale(locale);
-				break;
-			} catch {
-				// not bundled for dayjs; fall through to the next language
-			}
-		}
-	};
-	$: loadDayjsLocale($i18n?.languages);
-
-	// Every detail token a process group holds, so its header can summarise the
-	// whole run and surface embeds / approval buttons.
-	const getProcessTokens = (processToken: any) => {
-		const detailTokens: any[] = [];
-		for (const item of processToken?.items ?? []) {
-			if (item?.type === 'detail_group') {
-				detailTokens.push(...item.items);
-			} else if (isGroupableDetailToken(item)) {
-				detailTokens.push(item);
-			}
-		}
-		return detailTokens;
-	};
-
-	// Mirrors how a reasoning block's duration is rendered: seconds below a
-	// minute, humanized above it. Tool calls and code-interpreter runs are not
-	// timed, so a run that made only those records no duration; it summarises how
-	// many calls the run made instead. A process group always holds at least one
-	// such call, so the count is never zero.
-	const getProcessDoneLabel = (processTokens: any[]) => {
-		const processDuration = getDetailsDurationSeconds(processTokens);
-
-		if (processDuration >= 60) {
-			return $i18n.t('Completed in {{DURATION}}', {
-				DURATION: dayjs.duration(processDuration, 'seconds').humanize()
-			});
-		}
-
-		if (processDuration >= 1) {
-			return $i18n.t('Completed in {{DURATION}} seconds', { DURATION: processDuration });
-		}
-
-		const callCount = getDetailCallCount(processTokens);
-		return $i18n.t('Completed, called {{count}} times', { count: callCount });
-	};
-
 	// "Show reasoning summary only" hides finished reasoning and previews
 	// streaming reasoning; "show reasoning after completion" keeps it instead.
 	$: reasoningPreviewOnly = $settings?.reasoningPreviewOnly ?? false;
@@ -183,18 +124,14 @@
 
 	$: detailButtonClassName = `py-0.5 ${
 		compactPreview ? 'text-xs' : 'text-[0.90625rem]'
-	} text-base-500 hover:text-base-700 dark:hover:text-base-300 transition`;
+	} text-base-400 dark:text-base-500 hover:text-base-500 dark:hover:text-base-400 transition`;
 
-	// Process grouping only happens once the message is done: while streaming
-	// everything renders the way it always did, and the group forms at completion.
-	$: rawDisplayTokens = buildMarkdownDisplayTokens(tokens, done);
+	$: rawDisplayTokens = buildMarkdownDisplayTokens(tokens);
 
 	// "Show reasoning summary only" keeps reasoning out of detail groups
 	// entirely: no reasoning entry and no preview inside the group. A group left
 	// with nothing renders empty and is skipped by the template; one left with a
-	// single entry is flattened. A process group keeps its own reasoning children
-	// so its header can still report the run's full duration; nested detail
-	// groups are still cleaned. With "show reasoning after completion" the
+	// single entry is flattened. With "show reasoning after completion" the
 	// finished reasoning is kept in the group (expandable), so nothing is
 	// filtered at all.
 	const withoutReasoningTokens = (displayToken: any): any => {
@@ -206,13 +143,6 @@
 			// two reasoning blocks) renders flat, the way a lone detail would,
 			// instead of wrapping one entry in a group.
 			return items.length === 1 ? items[0] : { ...displayToken, items };
-		}
-
-		if (displayToken?.type === 'process_group') {
-			return {
-				...displayToken,
-				items: (displayToken.items ?? []).map(withoutReasoningTokens)
-			};
 		}
 
 		return displayToken;
@@ -267,7 +197,8 @@
 	const exportTableToCSVHandler = (token, tokenIdx = 0) => {
 		// Extract header row text, decode HTML entities, and escape for CSV.
 		const header = token.header.map(
-			(headerCell) => `"${decode(headerCell.text).replace(/"/g, '""')}"`
+			(headerCell) =>
+				`"${decode(headerCell.tokens.map((token) => token.text).join('')).replace(/"/g, '""')}"`
 		);
 
 		// Create an array for rows that will hold the mapped cell text.
@@ -313,9 +244,9 @@
 		</div>
 	{/if}
 {/snippet}
-{#snippet tokenRenderer(token: any, tokenIdx: number, nested: boolean, rendererId: string)}
+{#snippet tokenRenderer(token: any, tokenIdx: number, rendererId: string)}
 	{#if token.type === 'hr'}
-		<hr class="border-base-50 dark:border-base-850/30" />
+		<hr class="border-base-100/30 dark:border-base-850/30" />
 	{:else if token.type === 'heading'}
 		<svelte:element this={headerComponent(token.depth)} dir="auto">
 			<MarkdownInlineTokens
@@ -415,7 +346,7 @@
 				</table>
 			</div>
 
-			<div class=" absolute top-1 right-1.5 z-20 hover-reveal flex gap-0.5">
+			<div class=" absolute top-1 end-1.5 z-20 hover-reveal flex gap-0.5">
 				<Tooltip content={$i18n.t('Copy')}>
 					<button
 						aria-label={$i18n.t('Copy')}
@@ -593,10 +524,10 @@
 			id={`${rendererId}-${tokenIdx}-detail-group`}
 			tokens={token.items}
 			messageDone={done}
-			groupOpen={!done && !nested && tokenIdx === displayTokens.length - 1}
+			groupOpen={!done && tokenIdx === displayTokens.length - 1}
 			{compactPreview}
-			allowEmbeds={nested ? false : allowEmbeds}
-			resolvable={!nested && !!chatId && !!messageId && save}
+			{allowEmbeds}
+			resolvable={!!chatId && !!messageId && save}
 			{resolvingCallId}
 			onResolve={resolveToolCall}
 		>
@@ -610,7 +541,7 @@
 							attributes={detailToken.attributes}
 							resultContent={getDetailTextContent(detailToken)}
 							grouped={true}
-							resolvable={!nested && !!chatId && !!messageId && save}
+							resolvable={!!chatId && !!messageId && save}
 							resolving={resolvingCallId === detailToken.attributes?.id}
 							onResolve={(approved) => resolveToolCall(detailToken.attributes?.id ?? '', approved)}
 							open={$settings?.expandDetails ?? false}
@@ -695,28 +626,6 @@
 			</div>
 		</ConsecutiveDetailsGroup>
 		{@render groupReasoningPreviewLine(rawDisplayTokens[tokenIdx])}
-	{:else if token.type === 'process_group'}
-		<!-- The reply's process, collapsed once the message is done. Nested child
-		     tokens drop their own embeds and approval buttons so the outer group
-		     owns them. -->
-		<ConsecutiveDetailsGroup
-			id={`${rendererId}-${tokenIdx}-process-group`}
-			tokens={getProcessTokens(token)}
-			variant="reasoning"
-			doneLabel={getProcessDoneLabel(getProcessTokens(token))}
-			messageDone={done}
-			{compactPreview}
-			allowEmbeds={nested ? false : allowEmbeds}
-			resolvable={!nested && !!chatId && !!messageId && save}
-			{resolvingCallId}
-			onResolve={resolveToolCall}
-		>
-			<div slot="content">
-				{#each token.items as childToken, childIdx (childToken.id ?? childIdx)}
-					{@render tokenRenderer(childToken, childIdx, true, `${rendererId}-${tokenIdx}`)}
-				{/each}
-			</div>
-		</ConsecutiveDetailsGroup>
 	{:else if token.type === 'details'}
 		{@const textContent = getDetailTextContent(token)}
 
@@ -726,8 +635,8 @@
 				id={`${rendererId}-${tokenIdx}-tc`}
 				attributes={token.attributes}
 				resultContent={getDetailTextContent(token)}
-				allowEmbeds={nested ? false : allowEmbeds}
-				resolvable={!nested && !!chatId && !!messageId && save}
+				{allowEmbeds}
+				resolvable={!!chatId && !!messageId && save}
 				resolving={resolvingCallId === token.attributes?.id}
 				onResolve={(approved) => resolveToolCall(token.attributes?.id ?? '', approved)}
 				open={$settings?.expandDetails ?? false}
@@ -939,7 +848,7 @@
 {/snippet}
 
 {#each displayTokens as token, tokenIdx (token.id ?? tokenIdx)}
-	{@render tokenRenderer(token, tokenIdx, false, id)}
+	{@render tokenRenderer(token, tokenIdx, id)}
 {/each}
 
 <style>
@@ -971,6 +880,10 @@
 	input.task-checkbox:checked ~ .task-content > :global(p) {
 		opacity: 0.55;
 		text-decoration-line: line-through;
+	}
+	:global(:where(html.high-contrast)) input.task-checkbox:checked ~ :global(p),
+	:global(:where(html.high-contrast)) input.task-checkbox:checked ~ .task-content > :global(p) {
+		opacity: 1;
 	}
 
 	.task-content > :global(p:first-child) {

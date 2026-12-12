@@ -1,7 +1,8 @@
 <script lang="ts">
 	import ModelSettingsLabel from './ModelSettingsLabel.svelte';
-	import { getContext, onMount } from 'svelte';
+	import { getContext } from 'svelte';
 	import { config, settings, user } from '$lib/stores';
+	import type { AppLayoutContext } from '$lib/types';
 
 	import KnowledgeSelector from './Knowledge/KnowledgeSelector.svelte';
 	import FileItemModal from '$lib/components/common/FileItemModal.svelte';
@@ -26,8 +27,7 @@
 	let picker: KnowledgeSelector;
 	let valueElement: HTMLElement | null = null;
 	const i18n = getContext('i18n');
-
-	let loaded = false;
+	const appLayout = getContext<AppLayoutContext | undefined>('appLayout');
 
 	let filesInputElement = null;
 	let inputFiles = null;
@@ -146,10 +146,6 @@
 			}
 		});
 	};
-
-	onMount(async () => {
-		loaded = true;
-	});
 </script>
 
 {#if showItemModal && selectedItemIdx !== null && selectedItems[selectedItemIdx]}
@@ -174,160 +170,172 @@
 	}}
 />
 
-{#if loaded}
-	<!-- Previous labels retained for i18n extraction:
-	{$i18n.t('Select Knowledge')}
-	{$i18n.t('To attach knowledge base here, add them to the "Knowledge" workspace first.')}
-	-->
-	<KnowledgeSelector
-		bind:this={picker}
-		anchorElement={valueElement}
-		bind:show={showPicker}
-		{selectedItems}
+<!-- Previous labels retained for i18n extraction:
+{$i18n.t('Select Knowledge')}
+{$i18n.t('To attach knowledge base here, add them to the "Knowledge" workspace first.')}
+-->
+<KnowledgeSelector
+	bind:this={picker}
+	anchorElement={valueElement}
+	bind:show={showPicker}
+	{selectedItems}
+	{disabled}
+	on:select={(e) => {
+		if (
+			!disabled &&
+			!selectedItems.find((item) => item.id === e.detail.id && item.type === e.detail.type)
+		) {
+			selectedItems = [...selectedItems, e.detail];
+		}
+	}}
+>
+	<button
+		type="button"
 		{disabled}
-		on:select={(e) => {
-			if (
-				!disabled &&
-				!selectedItems.find((item) => item.id === e.detail.id && item.type === e.detail.type)
-			) {
-				selectedItems = [...selectedItems, e.detail];
-			}
-		}}
+		aria-expanded={showPicker}
+		class="grid w-full grid-cols-[7rem_minmax(0,1fr)_auto] items-center gap-2 rounded-md px-1 py-1.5 text-start text-xs font-normal disabled:cursor-default sm:grid-cols-[8rem_minmax(0,1fr)_auto]"
 	>
-		<button
-			type="button"
-			{disabled}
-			aria-expanded={showPicker}
-			class="grid w-full grid-cols-[7rem_minmax(0,1fr)_auto] items-center gap-2 rounded-md px-1 py-1.5 text-left text-xs font-normal disabled:cursor-default sm:grid-cols-[8rem_minmax(0,1fr)_auto]"
+		<span class="text-base-600 dark:text-base-400"
+			><slot name="label"
+				><ModelSettingsLabel
+					label={$i18n.t('Knowledge')}
+					description={$i18n.t(
+						'Attach knowledge bases, notes, or files for this model to reference in chats.'
+					)}
+				/></slot
+			></span
 		>
-			<span class="text-base-600 dark:text-base-400"
-				><slot name="label"
-					><ModelSettingsLabel
-						label={$i18n.t('Knowledge')}
-						description={$i18n.t(
-							'Attach knowledge bases, notes, or files for this model to reference in chats.'
-						)}
-					/></slot
-				></span
+		<span
+			bind:this={valueElement}
+			class="flex min-w-0 items-center gap-1 text-base-900 dark:text-base-100"
+		>
+			<span class="min-w-0 truncate"
+				>{selectedItems
+					.slice(0, 3)
+					.map((item) => item.name || item.id)
+					.join(', ') || $i18n.t('None')}</span
 			>
-			<span
-				bind:this={valueElement}
-				class="flex min-w-0 items-center gap-1 text-base-900 dark:text-base-100"
-			>
-				<span class="min-w-0 truncate"
-					>{selectedItems
-						.slice(0, 3)
-						.map((item) => item.name || item.id)
-						.join(', ') || $i18n.t('None')}</span
-				>
-				{#if selectedItems.length > 3}<span class="shrink-0 text-base-500"
-						>+{selectedItems.length - 3}</span
-					>{/if}
-				{#if selectedItems.some((item) => item.status === 'uploading')}<Spinner
-						className="size-3.5 shrink-0"
-					/>{/if}
-			</span>
-			<ChevronRight className="size-3 text-base-400" />
-		</button>
-		<div slot="selected">
-			<div class="flex flex-col pb-1">
-				{#if selectedItems?.length > 0}
-					<div class="flex flex-col">
-						{#each selectedItems as file, fileIdx}
-							<Tooltip content={file.description || file.name || file.id}>
-								<div
-									class="flex min-h-7 w-full items-center gap-2 rounded-xl px-2 py-1 text-xs font-normal text-base-900 hover:bg-base-50 dark:text-base-100 dark:hover:bg-base-800"
+			{#if selectedItems.length > 3}<span class="shrink-0 text-base-500"
+					>+{selectedItems.length - 3}</span
+				>{/if}
+			{#if selectedItems.some((item) => item.status === 'uploading')}<Spinner
+					className="size-3.5 shrink-0"
+				/>{/if}
+		</span>
+		<ChevronRight className="size-3 text-base-400" />
+	</button>
+	<div slot="selected">
+		<div class="flex flex-col pb-1">
+			{#if selectedItems?.length > 0}
+				<div class="flex flex-col">
+					{#each selectedItems as file, fileIdx}
+						<Tooltip content={file.description || file.name || file.id}>
+							<div
+								class="flex min-h-7 w-full items-center gap-2 rounded-xl px-2 py-1 text-xs font-normal text-base-900 hover:bg-base-50 dark:text-base-100 dark:hover:bg-base-800"
+							>
+								<button
+									{disabled}
+									type="button"
+									class="flex min-w-0 flex-1 items-center gap-2 text-start"
+									aria-label={$i18n.t('Edit')}
+									on:click={() => {
+										selectedItemIdx = fileIdx;
+										showPicker = false;
+										showItemModal = true;
+									}}
 								>
-									<button
-										{disabled}
-										type="button"
-										class="flex min-w-0 flex-1 items-center gap-2 text-left"
-										aria-label={$i18n.t('Edit')}
-										on:click={() => {
-											selectedItemIdx = fileIdx;
-											showPicker = false;
-											showItemModal = true;
-										}}
-									>
-										<div class="shrink-0 text-base-500 dark:text-base-400">
-											{#if file.status === 'uploading'}
-												<Spinner className="size-3.5" />
-											{:else if file.type === 'collection'}
-												<Database className="size-3.5" />
-											{:else if file.type === 'note'}
-												<PageEdit className="size-3.5" />
-											{:else if file.type === 'chat'}
-												<ChatBubble className="size-3.5" />
-											{:else if file.type === 'folder'}
-												<Folder className="size-3.5" />
-											{:else}
-												<DocumentPage className="size-3.5" />
-											{/if}
-										</div>
+									<div class="shrink-0 text-base-500 dark:text-base-400">
+										{#if file.status === 'uploading'}
+											<Spinner className="size-3.5" />
+										{:else if file.type === 'collection'}
+											<Database className="size-3.5" />
+										{:else if file.type === 'note'}
+											<PageEdit className="size-3.5" />
+										{:else if file.type === 'chat'}
+											<ChatBubble className="size-3.5" />
+										{:else if file.type === 'folder'}
+											<Folder className="size-3.5" />
+										{:else}
+											<DocumentPage className="size-3.5" />
+										{/if}
+									</div>
 
-										<div class="min-w-0 truncate">
-											{file.name || file.id}
-										</div>
-									</button>
+									<div class="min-w-0 truncate">
+										{file.name || file.id}
+									</div>
+								</button>
 
-									{#if file.status === 'uploading'}
-										<div class="shrink-0 text-base-400 dark:text-base-500">
-											{$i18n.t('Uploading')}
-										</div>
-									{/if}
+								{#if file.status === 'uploading'}
+									<div class="shrink-0 text-base-400 dark:text-base-500">
+										{$i18n.t('Uploading')}
+									</div>
+								{/if}
 
-									<button
-										{disabled}
-										type="button"
-										class="flex size-4 shrink-0 items-center justify-center text-base-400 dark:text-base-500"
-										aria-label={$i18n.t('Remove File')}
-										on:click={() => {
-											selectedItems = selectedItems.filter((_, idx) => idx !== fileIdx);
-										}}
-									>
-										<XMark className="size-3" />
-									</button>
-								</div>
-							</Tooltip>
-						{/each}
-					</div>
-				{/if}
+								<button
+									{disabled}
+									type="button"
+									class="flex size-4 shrink-0 items-center justify-center text-base-400 dark:text-base-500"
+									aria-label={$i18n.t('Remove File')}
+									on:click={() => {
+										selectedItems = selectedItems.filter((_, idx) => idx !== fileIdx);
+									}}
+								>
+									<XMark className="size-3" />
+								</button>
+							</div>
+						</Tooltip>
+					{/each}
+				</div>
+			{/if}
 
-				<!-- {knowledge} -->
-			</div>
+			<!-- {knowledge} -->
 		</div>
-		<div slot="actions" class="flex w-full items-center gap-3">
-			{#if selectedItems.length}
-				<button
-					type="button"
-					{disabled}
-					class="text-left hover:text-base-900 dark:hover:text-base-100"
-					on:click={() => (selectedItems = [])}>{$i18n.t('Clear')}</button
+	</div>
+	<div slot="actions" class="flex w-full items-center gap-3">
+		{#if selectedItems.length}
+			<button
+				type="button"
+				{disabled}
+				class="text-start hover:text-base-900 dark:hover:text-base-100"
+				on:click={() => (selectedItems = [])}>{$i18n.t('Clear')}</button
+			>
+		{/if}
+		{#if $user?.role === 'admin' || $user?.permissions?.chat?.file_upload}
+			<button
+				type="button"
+				{disabled}
+				class="hover:text-base-900 dark:hover:text-base-100"
+				on:click={() => filesInputElement.click()}>{$i18n.t('Upload Files')}</button
+			>
+		{/if}
+		<div class="ms-auto flex items-center gap-3">
+			{#if $user?.role === 'admin' || $user?.permissions?.workspace?.knowledge}
+				<a
+					href="/workspace/knowledge"
+					target="_blank"
+					rel="noreferrer"
+					on:click={(event) => {
+						if (
+							!appLayout?.openPageTab ||
+							event.button !== 0 ||
+							event.metaKey ||
+							event.ctrlKey ||
+							event.shiftKey ||
+							event.altKey
+						)
+							return;
+						event.preventDefault();
+						picker.close();
+						appLayout.openPageTab({ href: '/workspace/knowledge', label: '' });
+					}}
+					class="hover:text-base-900 dark:hover:text-base-100">{$i18n.t('Manage')}</a
 				>
 			{/if}
-			{#if $user?.role === 'admin' || $user?.permissions?.chat?.file_upload}
-				<button
-					type="button"
-					{disabled}
-					class="hover:text-base-900 dark:hover:text-base-100"
-					on:click={() => filesInputElement.click()}>{$i18n.t('Upload Files')}</button
-				>
-			{/if}
-			<div class="ml-auto flex items-center gap-3">
-				{#if $user?.role === 'admin' || $user?.permissions?.workspace?.knowledge}
-					<a
-						href="/workspace/knowledge"
-						target="_blank"
-						rel="noreferrer"
-						class="hover:text-base-900 dark:hover:text-base-100">{$i18n.t('Manage')}</a
-					>
-				{/if}
-				<button
-					type="button"
-					class="hover:text-base-900 dark:hover:text-base-100"
-					on:click={() => picker.close()}>{$i18n.t('Done')}</button
-				>
-			</div>
+			<button
+				type="button"
+				class="hover:text-base-900 dark:hover:text-base-100"
+				on:click={() => picker.close()}>{$i18n.t('Done')}</button
+			>
 		</div>
-	</KnowledgeSelector>
-{/if}
+	</div>
+</KnowledgeSelector>

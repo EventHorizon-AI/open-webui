@@ -136,7 +136,7 @@
 			aria-hidden="true"
 		>
 			<span class="truncate">{options[0]?.[1].label}</span>
-			<span class="truncate text-right">{options.at(-1)?.[1].label}</span>
+			<span class="truncate text-end">{options.at(-1)?.[1].label}</span>
 		</div>
 
 		<div

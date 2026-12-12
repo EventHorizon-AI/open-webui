@@ -55,6 +55,7 @@
 	import Switch from '$lib/components/common/Switch.svelte';
 	import ChatBubbleOval from '$lib/components/icons/ChatBubbleOval.svelte';
 	import Keyframes from '$lib/components/icons/Keyframes.svelte';
+	import Cog6 from '$lib/components/icons/Cog6.svelte';
 	import TagSelector from '$lib/components/workspace/common/TagSelector.svelte';
 
 	import ModelItem from './ModelItem.svelte';
@@ -178,6 +179,13 @@
 				)
 				?.focus();
 		}
+
+		if (
+			$settings?.highContrastMode &&
+			(document.activeElement === document.body || contentElement?.contains(document.activeElement))
+		) {
+			triggerElement?.focus();
+		}
 	};
 
 	const toggleOpen = async () => {
@@ -195,7 +203,7 @@
 				window.setTimeout(focusSearchInput, delay);
 			}
 		} else {
-			document.getElementById(`model-selector-${id}-button`)?.blur();
+			triggerElement?.blur();
 		}
 	};
 
@@ -224,10 +232,11 @@
 		e.preventDefault();
 		e.stopPropagation();
 		show = false;
-		document.getElementById(`model-selector-${id}-button`)?.blur();
+		triggerElement?.blur();
 	};
 
 	const handleKeydown = (e: KeyboardEvent) => {
+		if (e.isComposing || e.keyCode === 229) return;
 		if (show && e.key === 'Escape') {
 			e.preventDefault();
 			e.stopPropagation();
@@ -237,7 +246,11 @@
 				return;
 			}
 			show = false;
-			document.getElementById(`model-selector-${id}-button`)?.blur();
+			if ($settings?.highContrastMode) {
+				document.getElementById(`model-selector-${id}-button`)?.focus();
+			} else {
+				document.getElementById(`model-selector-${id}-button`)?.blur();
+			}
 		}
 	};
 
@@ -968,7 +981,7 @@
 		on:click={toggleOpen}
 	>
 		<div
-			class="flex w-full min-w-0 text-left px-0.5 bg-transparent {triggerClassName} justify-between {($settings?.highContrastMode ??
+			class="flex w-full min-w-0 text-start px-0.5 bg-transparent {triggerClassName} justify-between {($settings?.highContrastMode ??
 			false)
 				? 'dark:placeholder-base-100 placeholder-base-800'
 				: 'placeholder-base-400'}"

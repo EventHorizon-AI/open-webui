@@ -10,7 +10,8 @@ export type AgentView =
 	| { kind: 'search'; query: string; output: string }
 	| { kind: 'list'; path: string; output: string }
 	| { kind: 'web'; query: string; output: string }
-	| { kind: 'fetch'; url: string; output: string };
+	| { kind: 'fetch'; url: string; output: string }
+	| { kind: 'program'; code: string; output: string; error: string };
 
 // Provider events are untyped JSON; read them through these.
 type Data = Record<string, unknown>;
@@ -313,8 +314,8 @@ const lines = (entries: Data[], line: (entry: Data) => string) =>
 
 const pathOf = (entry: Data) => str(entry.relative_path ?? entry.path ?? entry.name ?? entry.file);
 
-// Open WebUI's own Open Terminal tools, by name. Each finished result must have the shape
-// Open Terminal returns, so a different tool with the same name keeps the generic card.
+// Open WebUI's own Open Terminal tools and run_program, by name. Each finished result must have
+// the shape they return, so a different tool with the same name keeps the generic card.
 export function terminalView(item: OutputItem, result: string): AgentView | null {
 	if (item.type !== 'function_call' || item.provider_data || item.native) return null;
 	const args = parseObject(item.arguments);
@@ -395,6 +396,22 @@ export function terminalView(item: OutputItem, result: string): AgentView | null
 					: patch(path, '', str(args.content), true);
 			return { kind: 'edit', files: [{ path, diff }] };
 		}
+		case 'run_program': {
+			const code = str(args.code);
+			if (!code || !shaped('stdout', 'error')) return null;
+			// What the program printed, then what it returned.
+			const output = [
+				str(data.stdout).replace(/\n$/, ''),
+				typeof data.result === 'string'
+					? data.result
+					: data.result != null
+						? JSON.stringify(data.result, null, 2)
+						: ''
+			]
+				.filter(Boolean)
+				.join('\n');
+			return { kind: 'program', code, output, error: str(data.stderr ?? data.error) };
+		}
 		case 'replace_file_content': {
 			if (!path || !shaped('size')) return null;
 			const finished = str(data.patch);
@@ -434,6 +451,8 @@ export const agentViewName = (view: AgentView) => {
 			return view.path;
 		case 'fetch':
 			return view.url;
+		case 'program':
+			return 'run_program';
 	}
 };
 

@@ -7,30 +7,17 @@ export type MarkdownDisplayToken = {
 	[key: string]: any;
 };
 
-export const isGroupableDetailToken = (token: any): boolean =>
+const isGroupableDetailToken = (token: any): boolean =>
 	token?.type === 'details' && GROUPABLE_DETAIL_TYPES.has(token?.attributes?.type ?? '');
-
-const isDetailToken = (token: any): boolean =>
-	token?.type === 'detail_group' || isGroupableDetailToken(token);
-
-const isNonReasoningDetailToken = (token: any): boolean =>
-	token?.type === 'detail_group'
-		? (token.items ?? []).some((item: any) => item?.attributes?.type !== 'reasoning')
-		: isGroupableDetailToken(token) && token?.attributes?.type !== 'reasoning';
 
 /**
  * Compiles a flat list of marked block tokens into the tokens the markdown
  * renderer actually draws, mirroring `buildOutputDisplayItems` in
  * structuredOutput.ts: consecutive groupable `<details>` blocks become one
- * `detail_group` token, and once the message is done (`group`) the run before
- * the final answer folds into one `process_group` token (see
- * `foldProcessRun`). Hidden tool calls are dropped entirely.
+ * `detail_group` token. Hidden tool calls are dropped entirely.
  */
-export function buildMarkdownDisplayTokens(
-	tokenList: any[] = [],
-	group = true
-): MarkdownDisplayToken[] {
-	return buildMarkdownDisplayTokensStable(tokenList, group);
+export function buildMarkdownDisplayTokens(tokenList: any[] = []): MarkdownDisplayToken[] {
+	return buildMarkdownDisplayTokensStable(tokenList);
 }
 
 // The wrapper objects below are rebuilt only when their source
@@ -44,10 +31,7 @@ const plainWrapperCache = new WeakMap<object, { index: number; wrapper: Markdown
 const loneDetailCache = new WeakMap<object, { index: number; wrapper: MarkdownDisplayToken }>();
 const detailGroupCache = new WeakMap<object, { count: number; group: MarkdownDisplayToken }>();
 
-function buildMarkdownDisplayTokensStable(
-	tokenList: any[] = [],
-	group: boolean
-): MarkdownDisplayToken[] {
+function buildMarkdownDisplayTokensStable(tokenList: any[] = []): MarkdownDisplayToken[] {
 	const displayTokens: MarkdownDisplayToken[] = [];
 	let detailGroup: any[] = [];
 	let detailGroupStartIndex = 0;
@@ -113,44 +97,5 @@ function buildMarkdownDisplayTokensStable(
 
 	flushDetailGroup();
 
-	return foldProcessRun(displayTokens, group);
-}
-
-/**
- * Pure post-pass over the compiled tokens: the run spans everything up to
- * and including the last detail token, and folds only when the final answer
- * remains after it and the run holds a non-reasoning detail.
- */
-function foldProcessRun(
-	displayTokens: MarkdownDisplayToken[],
-	group: boolean
-): MarkdownDisplayToken[] {
-	if (!group) {
-		return displayTokens;
-	}
-
-	let lastDetailIndex = -1;
-	displayTokens.forEach((token, index) => {
-		if (isDetailToken(token)) {
-			lastDetailIndex = index;
-		}
-	});
-	if (lastDetailIndex < 0 || lastDetailIndex === displayTokens.length - 1) {
-		return displayTokens;
-	}
-
-	const run = displayTokens.slice(0, lastDetailIndex + 1);
-	if (!run.some(isNonReasoningDetailToken)) {
-		return displayTokens;
-	}
-
-	return [
-		{
-			type: 'process_group',
-			// Tie the id to the run's first member for stable re-folds.
-			id: `process-group-${run[0].id}`,
-			items: run
-		},
-		...displayTokens.slice(lastDetailIndex + 1)
-	];
+	return displayTokens;
 }

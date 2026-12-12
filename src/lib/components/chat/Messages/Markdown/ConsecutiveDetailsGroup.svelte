@@ -42,17 +42,11 @@
 
 	export let messageDone = true;
 	export let groupOpen = false;
-	export let allowEmbeds = true;
+	export let allowEmbeds = false;
 	export let compactPreview = false;
 	export let resolvable = false;
 	export let resolvingCallId = '';
 	export let onResolve: (callId: string, approved: boolean) => void = () => {};
-
-	// 'details' is the regular tool-list header. 'reasoning' renders a finished
-	// reasoning disclosure instead — a plain duration label, no icon. Only
-	// process groups use it, and they render only once the message is done.
-	export let variant: 'details' | 'reasoning' = 'details';
-	export let doneLabel = '';
 
 	let open = $settings?.expandDetails ?? false;
 
@@ -101,15 +95,12 @@
 		};
 	};
 
-	$: isReasoningVariant = variant === 'reasoning';
-
 	// "Show reasoning summary only" is read from the settings here instead of
 	// being passed in: in that mode the group's reasoning is previewed instead of
 	// rendered, so it must not keep the header live on its own. A detail group
 	// then follows its own unfinished tool calls and settles as soon as none is
-	// left. The reasoning-style header is only used by a process group, which
-	// renders done, so the setting leaves it alone.
-	$: liveOnActiveToolCalls = !isReasoningVariant && ($settings?.reasoningPreviewOnly ?? false);
+	// left.
+	$: liveOnActiveToolCalls = $settings?.reasoningPreviewOnly ?? false;
 
 	function parseJSONString(str: string) {
 		try {
@@ -243,6 +234,7 @@
 		const listed = count('list');
 		const webSearches = count('web');
 		const fetched = count('fetch');
+		const programs = count('program');
 		const running = new Set(
 			tokens.flatMap((t) =>
 				t?.view &&
@@ -326,6 +318,17 @@
 						? $i18n.t('Fetched 1 page')
 						: $i18n.t('Fetched {{COUNT}} pages', { COUNT: fetched })
 			);
+		if (programs)
+			parts.push(
+				running.has('program')
+					? programs === 1
+						? $i18n.t('Running 1 program')
+						: $i18n.t('Running {{COUNT}} programs', { COUNT: programs })
+					: programs === 1
+						? $i18n.t('Ran 1 program')
+						: $i18n.t('Ran {{COUNT}} programs', { COUNT: programs })
+			);
+
 		return parts.join(' · ');
 	})();
 
@@ -372,9 +375,7 @@
 	// The details header surfaces a preview while that reasoning is still
 	// streaming; once the block finishes it falls back to the tool summary so it
 	// does not keep echoing a stale thought. Expanding the group hides the preview
-	// too, falling back to the tool summary as if there were no preview. The
-	// reasoning variant is only used by a process group, which renders once the
-	// message is done, so it never previews.
+	// too, falling back to the tool summary as if there were no preview.
 	$: latestReasoningPreview =
 		!open && !messageDone && newestReasoningToken?.attributes?.done !== 'true'
 			? (newestReasoningToken?.summary ?? '')
@@ -442,10 +443,6 @@
 	// the reasoning is previewed instead of rendered, so the header follows the
 	// group's unfinished tool calls and stops spinning once none is left.
 	$: groupLive = liveOnActiveToolCalls ? hasActiveToolCalls : groupOpen || hasActiveDetails;
-
-	// A reasoning group never leads with an icon: it renders once its work is
-	// done, so the expand chevron stays on the right.
-	$: hasLeadingIcon = !isReasoningVariant;
 </script>
 
 <div {id} class="w-full min-w-0">
@@ -453,11 +450,9 @@
 		<div
 			role="button"
 			tabindex="0"
-			class="group/groupheader {isReasoningVariant
-				? 'w-fit'
-				: 'flex-1'} min-w-0 py-0.5 text-left {compactPreview
+			class="group/groupheader flex-1 min-w-0 py-0.5 text-left {compactPreview
 				? 'text-xs'
-				: 'text-[0.90625rem]'} text-base-500 hover:text-base-700 dark:hover:text-base-300 transition cursor-pointer"
+				: 'text-[0.90625rem]'} text-base-400 dark:text-base-500 hover:text-base-500 dark:hover:text-base-400 transition cursor-pointer"
 			aria-label={$i18n.t('Toggle details')}
 			aria-expanded={open}
 			on:click={() => {
@@ -472,62 +467,60 @@
 		>
 			<div class="flex items-center gap-2 min-w-0">
 				<!-- Leading: status icon swaps to the expand chevron on hover. -->
-				{#if hasLeadingIcon}
-					<div class="relative flex size-4 shrink-0 items-center justify-center self-center">
-						<div class="flex group-hover/groupheader:invisible">
-							{#if groupLive}
-								<Spinner className="size-4" />
-							{:else if hasRejected}
-								<div class="text-red-400 dark:text-red-500">
-									<XMark className="size-4" strokeWidth="2.5" />
-								</div>
-							{:else if toolCallCount > 0 && lastToolCallFailed}
-								<div class="text-red-500 dark:text-red-400">
-									<XMark className="size-4" strokeWidth="2.5" />
-								</div>
-							{:else if toolCallCount > 0}
-								<div class="text-emerald-500 dark:text-emerald-400">
-									<CheckCircle className="size-4" strokeWidth="2" />
-								</div>
-							{:else}
-								<div class="text-base-400 dark:text-base-500">
-									<Sparkles className="size-3.5" />
-								</div>
-							{/if}
-						</div>
-
-						<div
-							class="absolute inset-0 hidden items-center justify-center group-hover/groupheader:flex text-base-400 dark:text-base-500"
-						>
-							{#if open}
-								<ChevronUp strokeWidth="3.5" className="size-3" />
-							{:else}
-								<ChevronDown strokeWidth="3.5" className="size-3" />
-							{/if}
-						</div>
+				<div class="relative flex size-4 shrink-0 items-center justify-center self-center">
+					<div class="flex group-hover/groupheader:invisible">
+						{#if groupLive}
+							<Spinner className="size-4" />
+						{:else if hasRejected}
+							<div class="text-red-400 dark:text-red-500">
+								<XMark className="size-4" strokeWidth="2.5" />
+							</div>
+						{:else if toolCallCount > 0 && lastToolCallFailed}
+							<div class="text-red-500 dark:text-red-400">
+								<XMark className="size-4" strokeWidth="2.5" />
+							</div>
+						{:else if toolCallCount > 0}
+							<div class="text-emerald-500 dark:text-emerald-400">
+								<CheckCircle className="size-4" strokeWidth="2" />
+							</div>
+						{:else}
+							<div class="text-base-400 dark:text-base-500">
+								<Sparkles className="size-3.5" />
+							</div>
+						{/if}
 					</div>
-				{/if}
+
+					<div
+						class="absolute inset-0 hidden items-center justify-center group-hover/groupheader:flex text-base-400 dark:text-base-500"
+					>
+						{#if open}
+							<ChevronUp strokeWidth="3.5" className="size-3" />
+						{:else}
+							<ChevronDown strokeWidth="3.5" className="size-3" />
+						{/if}
+					</div>
+				</div>
 
 				<!-- Summary text: the shimmer follows `groupLive`, the same condition
 				     that drives the status icon, so the two can never disagree. -->
-				<div class="min-w-0 flex items-center gap-1.5 {isReasoningVariant ? '' : 'flex-1'}">
-					{#if isReasoningVariant}
-						<span class="min-w-0 truncate">{doneLabel}</span>
-					{:else if latestReasoningPreview}
+				<div class="min-w-0 flex flex-1 items-center gap-1.5">
+					{#if latestReasoningPreview}
 						<!-- A streaming preview replaces the summary, tool labels included. -->
-						<span class="min-w-0 flex-1 truncate {groupLive ? 'shimmer' : ''}"
+						<!-- `w-fit` keeps the shimmer band hugging the text, matching every
+						     other shimmer usage instead of sweeping the full row width. -->
+						<span class="block w-fit max-w-full min-w-0 truncate {groupLive ? 'shimmer' : ''}"
 							>{latestReasoningPreview}</span
 						>
 					{:else if groupLabel}
 						<span
-							class="min-w-0 flex-1 truncate text-base-400 dark:text-base-500 transition {groupLive
+							class="block w-fit max-w-full min-w-0 truncate text-base-400 dark:text-base-500 transition {groupLive
 								? 'shimmer'
 								: 'group-hover/groupheader:text-base-700 dark:group-hover/groupheader:text-base-300'}"
-							title={summaryText}>{groupLabel}</span
+							>{groupLabel}</span
 						>
 					{:else if actionText || summaryText}
 						<span
-							class="min-w-0 flex-1 truncate text-base-500 dark:text-base-400 transition {groupLive
+							class="block w-fit max-w-full min-w-0 truncate text-base-500 dark:text-base-400 transition {groupLive
 								? 'shimmer'
 								: 'group-hover/groupheader:text-base-700 dark:group-hover/groupheader:text-base-300'}"
 							>{[actionText, summaryText].filter(Boolean).join(' · ')}</span
@@ -555,14 +548,6 @@
 							{$i18n.t('Deny')}
 						</button>
 					</span>
-				{:else if !hasLeadingIcon}
-					<div class="flex shrink-0 self-center text-base-400 dark:text-base-500">
-						{#if open}
-							<ChevronUp strokeWidth="3.5" className="size-3" />
-						{:else}
-							<ChevronDown strokeWidth="3.5" className="size-3" />
-						{/if}
-					</div>
 				{/if}
 			</div>
 		</div>

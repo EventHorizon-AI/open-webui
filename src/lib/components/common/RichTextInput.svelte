@@ -497,8 +497,8 @@
 	export let insertPromptAsRichText = false;
 	export let floatingMenuPlacement = 'bottom-start';
 
-	// Avoid opening the mobile keyboard or stealing focus from the call overlay.
-	$: suppressAutoFocus = messageInput && ($mobile || $voiceCall);
+	// Avoid opening the mobile keyboard, stealing focus from the call overlay, or focusing an input that opts out.
+	$: suppressAutoFocus = messageInput && ($mobile || $voiceCall || !autofocus);
 
 	let content = null;
 	let htmlValue = '';
@@ -518,6 +518,7 @@
 						.replace(/<p><\/p>/g, '<br/>')
 						.replace(/ {2,}/g, (m) => m.replace(/ /g, '\u00a0'))
 				)
+				.replace(/^ {2}$/gm, '')
 				.replace(/\u00a0/g, ' ');
 		} else {
 			mdValue = turndownService
@@ -530,6 +531,7 @@
 						// Replace tabs with non-breaking spaces (preserve indentation)
 						.replace(/\t/g, '\u00a0\u00a0\u00a0\u00a0') // 1 tab = 4 spaces
 				)
+				.replace(/^ {2}$/gm, '')
 				// Convert non-breaking spaces back to regular spaces for markdown
 				.replace(/\u00a0/g, ' ');
 		}
@@ -747,7 +749,8 @@
 				})
 				.join('');
 
-			editor.commands.setContent(htmlContent);
+			// Keep leading and trailing spaces, which the HTML parser would otherwise collapse.
+			editor.commands.setContent(htmlContent, { parseOptions: { preserveWhitespace: 'full' } });
 		}
 
 		selectNextTemplate(editor.view.state, editor.view.dispatch);
@@ -1634,6 +1637,7 @@
 					(m) => m.replace(/ /g, '\u00a0')
 				)
 			)
+			.replace(/^ {2}$/gm, '')
 			.replace(/\u00a0/g, ' ');
 
 		if (value === '') {

@@ -9,6 +9,7 @@
 	import footnoteExtension from '$lib/utils/marked/footnote-extension';
 	import citationExtension from '$lib/utils/marked/citation-extension';
 	import cjkFriendlyExtension from '$lib/utils/marked/cjk-friendly-extension';
+	import { rubyExtension } from '$lib/utils/marked/ruby-extension';
 
 	const options = {
 		throwOnError: false
@@ -27,7 +28,8 @@
 		extensions: [
 			mentionExtension({ triggerChar: '@' }),
 			mentionExtension({ triggerChar: '#' }),
-			mentionExtension({ triggerChar: '$' })
+			mentionExtension({ triggerChar: '$' }),
+			rubyExtension()
 		]
 	});
 </script>

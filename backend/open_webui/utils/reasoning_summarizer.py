@@ -223,7 +223,7 @@ async def generate_reasoning_summary(
     Applies the global task-model parameters (max_tokens, temperature, ...)
     exactly like the title/tags/queries tasks do.
     """
-    from open_webui.routers.tasks import apply_task_model_params
+    from open_webui.routers.system_model import apply_system_model_params
     from open_webui.utils.chat import generate_chat_completion
 
     payload = build_summary_payload(
@@ -232,7 +232,7 @@ async def generate_reasoning_summary(
     )
 
     try:
-        payload = apply_task_model_params(payload, models, task_model_id, task_model_params or None)
+        payload = apply_system_model_params(payload, models, task_model_id, task_model_params or None)
     except Exception as e:
         log.debug('failed to apply task model params: %s', e)
 

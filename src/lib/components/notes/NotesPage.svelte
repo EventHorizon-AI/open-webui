@@ -49,7 +49,7 @@
 <div
 	class="flex flex-col w-full h-full max-h-full transition-width duration-200 ease-in-out {$showSidebar &&
 	!pageTab
-		? 'md:max-w-[calc(100%-var(--sidebar-width))]'
+		? 'md:max-w-[calc(100%-245px)]'
 		: ''} max-w-full"
 >
 	<div class="flex-1 max-h-full overflow-y-auto">
