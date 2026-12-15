@@ -120,12 +120,16 @@ async def get_activity(
 
     async def latest(query, per_item=None):
         # By last activity: only each item's newest row, so one busy chat can't fill every slot.
-        if sort == 'last_activity' and per_item:
+        # In the newest view the item keeps up to `limit` rows instead, so its turns fold into
+        # one ×N row without crowding the other items out of the fetch — and the fetch spans
+        # enough rows to still cover `limit` items even when every one of them is at that cap.
+        if per_item:
             by, at, key = per_item
             rank = func.row_number().over(partition_by=by, order_by=at.desc()).label('rank')
             ranked = query.with_only_columns(key.label('key'), rank).order_by(None).subquery()
-            query = query.where(key.in_(select(ranked.c.key).where(ranked.c.rank == 1)))
-        return (await db.execute(query.limit(limit))).all()
+            rank_max = 1 if sort == 'last_activity' else limit
+            query = query.where(key.in_(select(ranked.c.key).where(ranked.c.rank <= rank_max)))
+        return (await db.execute(query.limit(limit if sort == 'last_activity' else limit * limit))).all()
 
     model_list = getattr(request.app.state, 'MODELS', {}) or {}
 
@@ -560,16 +564,18 @@ async def get_activity(
                 seen.add(key)
                 unique.append(entry)
         items = unique
-    # Newest first; a run of the same actor doing the same thing to the same object is one row.
-    feed = []
+    # Newest first; the same actor doing the same thing to the same object is one row,
+    # wherever its events fall among the others, so a multi-turn chat can't crowd
+    # the other rows out or split into repeated rows of its own.
+    feed, rows = [], {}
     for entry in items:
         key = (entry['type'], entry['actor'].get('id'), entry['object']['id'])
-        if feed and key == (feed[-1]['type'], feed[-1]['actor'].get('id'), feed[-1]['object']['id']):
-            feed[-1]['count'] += 1
+        row = rows.get(key)
+        if row:
+            row['count'] += 1
         elif len(feed) < limit:
             feed.append(entry)
-        else:
-            break
+            rows[key] = entry
 
     people = [
         someone
