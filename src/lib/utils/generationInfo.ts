@@ -5,8 +5,8 @@
  * Providers report wildly different shapes for the same concepts (tokens,
  * speeds, durations, cost). This module maps the fields the supported
  * providers use (Ollama, OpenAI-style, llama.cpp, and Anthropic cache fields)
- * onto a small set of labeled sections, and pushes anything it does not
- * recognize into an "Other" section with a readable name.
+ * onto a small set of labeled sections, and skips any key it does not
+ * recognize.
  *
  * This module only produces data; `GenerationInfo.svelte` renders it and owns
  * the translated labels.
@@ -24,7 +24,7 @@ export interface GenerationInfoRow {
 }
 
 export interface GenerationInfoSection {
-	key: 'speed' | 'tokens' | 'time' | 'cost' | 'other';
+	key: 'speed' | 'tokens' | 'time' | 'cost';
 	/** True when the values come from the last of several model calls. */
 	lastCall?: boolean;
 	rows: GenerationInfoRow[];
@@ -63,50 +63,6 @@ const COST_KEYS_BY_FIELD: Record<string, string> = {
 	prompt_cost: 'promptCost',
 	completion_cost: 'completionCost'
 };
-// Fields this module understands. Compact mode hides all of them from "Other"
-// because each is represented by a labeled row above.
-const KNOWN_KEYS = new Set([
-	// Token counts
-	'input_tokens',
-	'output_tokens',
-	'total_tokens',
-	'prompt_tokens',
-	'completion_tokens',
-	'prompt_eval_count',
-	'eval_count',
-	'prompt_n',
-	'cache_n',
-	'predicted_n',
-	'prompt_eval_cached_count',
-	// Speeds
-	'response_token/s',
-	'prompt_token/s',
-	'predicted_per_second',
-	'prompt_per_second',
-	// Ollama durations (nanoseconds)
-	'total_duration',
-	'load_duration',
-	'prompt_eval_duration',
-	'eval_duration',
-	// llama.cpp timings (milliseconds)
-	'prompt_ms',
-	'prompt_per_token_ms',
-	'predicted_ms',
-	'predicted_per_token_ms',
-	// Anthropic cache
-	'cache_read_input_tokens',
-	'cache_creation_input_tokens',
-	// Detail blocks
-	'prompt_tokens_details',
-	'input_tokens_details',
-	'completion_tokens_details',
-	'output_tokens_details',
-	// Costs
-	...COST_KEYS,
-	// Rounded duplicate of the Ollama total duration
-	'approximate_total'
-]);
-
 // Canonical sums on one side, provider alias on the other. When the sum is
 // larger than the alias, usage was merged from several model calls (tools),
 // and the alias keeps only the last call's value.
@@ -201,19 +157,6 @@ export const formatDuration = (milliseconds: number, locale?: string): string =>
 	if (absolute < 60_000) return format(milliseconds / 1000, 's');
 	if (absolute < 3_600_000) return format(milliseconds / 60_000, 'min');
 	return format(milliseconds / 3_600_000, 'h');
-};
-
-const formatUnknown = (value: unknown, locale?: string): string => {
-	if (value === null || value === undefined) return '';
-	if (typeof value === 'boolean') return value ? 'true' : 'false';
-	const numeric = toFiniteNumber(value);
-	if (numeric !== null) {
-		return Number.isInteger(numeric)
-			? formatCount(numeric, locale)
-			: formatDecimal(numeric, locale);
-	}
-	if (isPlainObject(value) || Array.isArray(value)) return JSON.stringify(value);
-	return String(value);
 };
 
 // -- Value extraction ------------------------------------------------------
@@ -464,18 +407,6 @@ export const buildGenerationInfo = (
 		});
 	}
 
-	// Anything left over keeps its readable name so no provider field is lost.
-	const otherRows: GenerationInfoRow[] = [];
-	for (const [field, rawValue] of Object.entries(usage)) {
-		if (KNOWN_KEYS.has(field)) continue;
-		if (isUnmeasured(rawValue)) continue;
-		otherRows.push({
-			key: field,
-			label: humanizeKey(field),
-			value: formatUnknown(rawValue, locale)
-		});
-	}
-
 	const sections: GenerationInfoSection[] = [];
 	const push = (key: GenerationInfoSection['key'], rows: GenerationInfoRow[], lastCall = false) => {
 		if (rows.length === 0) return;
@@ -490,7 +421,6 @@ export const buildGenerationInfo = (
 	push('tokens', tokenRows);
 	push('time', timeRows, merged);
 	push('cost', costRows);
-	push('other', otherRows);
 
 	return sections;
 };

@@ -28,8 +28,7 @@
 		speed: $i18n.t('Speed'),
 		tokens: $i18n.t('Tokens'),
 		time: $i18n.t('Time'),
-		cost: $i18n.t('Cost'),
-		other: $i18n.t('Other')
+		cost: $i18n.t('Cost')
 	};
 
 	$: fieldLabels = {
