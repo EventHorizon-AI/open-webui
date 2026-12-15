@@ -18,6 +18,7 @@ from open_webui.utils.misc import (
     get_content_from_message,
     get_last_user_message,
     get_message_list,
+    get_system_message,
     is_empty_reply,
 )
 from open_webui.utils.task import (
@@ -30,6 +31,18 @@ from open_webui.utils.task import (
 log = logging.getLogger(__name__)
 
 BASE64_DATA_URI_RE = re.compile(r'data:[\w/+.;=%-]*;base64,[A-Za-z0-9+/=]*')
+# Not counted: our own bookkeeping, plus reasoning ciphertext whose length says nothing about its tokens.
+OUTPUT_METADATA_KEYS = {
+    'encrypted_content',
+    'id',
+    'original_arguments',
+    'display_labels',
+    'tool_id',
+    'tool_type',
+    'started_at',
+    'ended_at',
+    'duration',
+}
 
 # Begin compacting once the context reaches this share of the configured
 # threshold, leaving headroom for the summary itself before real overflow.
@@ -151,12 +164,14 @@ async def compact_messages(
     chat_id = metadata.get('chat_id')
     checkpoint = split.messages[0]
     checkpoint_message_id = checkpoint.get('id') or metadata.get('user_message_id') or metadata.get('message_id')
+    # Usage reported up to the reply before this turn was counted before the summary.
+    reply_id = (metadata.get('user_message') or {}).get('parentId')
     # Only whole-turn user boundaries correspond to persisted chat checkpoints.
     if checkpoint.get('role') == 'user' and is_saved_chat_id(chat_id) and checkpoint_message_id:
         await Chats.upsert_message_to_chat_by_id_and_message_id(
             chat_id,
             checkpoint_message_id,
-            {'contextSummary': new_summary},
+            {'contextSummary': new_summary, 'contextSummaryReplyId': reply_id},
             touch=False,
         )
 
@@ -181,6 +196,7 @@ async def compact_messages(
                     'done': True,
                     'checkpoint_message_id': checkpoint_message_id,
                     'context_summary': new_summary,
+                    'context_summary_reply_id': reply_id,
                 },
             }
         )
@@ -241,7 +257,7 @@ async def compact_chat_branch(request, user, chat: Any, model_id: str, models: d
         config['prompt_template'],
     )
     await Chats.upsert_message_to_chat_by_id_and_message_id(
-        chat.id, current_id, {'contextSummary': new_summary}, touch=False
+        chat.id, current_id, {'contextSummary': new_summary, 'contextSummaryReplyId': None}, touch=False
     )
 
     return {
@@ -344,6 +360,22 @@ def _build_context_usage(tokens: int, threshold: int) -> dict:
     }
 
 
+def estimate_context_breakdown(form_data: dict, summary: str | None, model_system: str | None = None) -> dict:
+    """Estimated tokens of the request parts that are not conversation.
+
+    model_system is the model's own system prompt, which provider routes add after this runs.
+    """
+    system_message = get_system_message(form_data.get('messages', []))
+    system_tokens = _estimate_tokens(get_content_from_message(system_message) or '') if system_message else 0
+    # The summary rides in the system message as its last block.
+    summary_tokens = _estimate_tokens(f'[CONVERSATION SUMMARY]\n{summary}') if summary else 0
+    return {
+        'system': max(0, system_tokens - summary_tokens) + _estimate_tokens(model_system or ''),
+        'summary': summary_tokens,
+        'tools': _estimate_tokens(form_data.get('tools')),
+    }
+
+
 def _get_context_summary_from_message(message: dict) -> str | None:
     value = message.get('contextSummary') or message.get('context_summary')
     return value if isinstance(value, str) and value.strip() else None
@@ -364,6 +396,39 @@ def _leading_system_messages(messages: list[dict]) -> list[dict]:
     return head
 
 
+def _find_compaction_marker(message: dict) -> dict | None:
+    """The newest compaction output marker that still carries a summary."""
+    return next(
+        (
+            item
+            for item in reversed(message.get('output') or [])
+            if item.get('type') == 'open_webui:context_compaction' and item.get('summary')
+        ),
+        None,
+    )
+
+
+def _trim_output_at_call(output: list[dict], call_id: str | None) -> int | None:
+    """Index of the call's entry, walked back to the item that precedes it.
+
+    The walk-back keeps the ``function_call_output`` the turn opened with, so
+    the retained output replays as a complete tool-call round.
+    """
+    start = next(
+        (
+            position
+            for position, item in enumerate(output)
+            if item.get('type') == 'function_call' and item.get('call_id') == call_id
+        ),
+        None,
+    )
+    if start is None:
+        return None
+    while start and output[start - 1].get('type') != 'function_call_output':
+        start -= 1
+    return start
+
+
 def _apply_latest_summary_checkpoint(messages: list[dict]) -> tuple[list[dict], str | None]:
     for idx in range(len(messages) - 1, -1, -1):
         message = messages[idx]
@@ -376,35 +441,19 @@ def _apply_latest_summary_checkpoint(messages: list[dict]) -> tuple[list[dict], 
                 message = {**message, 'output': trimmed_message['output']}
             return [*_leading_system_messages(messages[:idx]), message, *messages[idx + 1 :]], value
 
-        marker = next(
-            (
-                item
-                for item in reversed(message.get('output') or [])
-                if item.get('type') == 'open_webui:context_compaction' and item.get('summary')
-            ),
-            None,
-        )
+        marker = _find_compaction_marker(message)
         if not marker:
             continue
 
         # A tool-loop checkpoint can retain output from an earlier reply.
         for cut_idx in range(idx, -1, -1):
             output = messages[cut_idx].get('output') or []
-            start = next(
-                (
-                    position
-                    for position, item in enumerate(output)
-                    if item.get('type') == 'function_call' and item.get('call_id') == marker['call_id']
-                ),
-                None,
-            )
+            start = _trim_output_at_call(output, marker.get('call_id'))
             if start is None:
                 # A summary saved inside the retained rounds was written after this marker.
                 if cut_idx < idx and _get_context_summary_from_message(messages[cut_idx]):
                     break
             else:
-                while start and output[start - 1].get('type') != 'function_call_output':
-                    start -= 1
                 trimmed = [item for item in output[start:] if item.get('type') != 'open_webui:context_compaction']
                 # The cut also removed the turn's leading context_update pair.
                 # Keep it ahead of the retained calls so the next request
@@ -414,6 +463,12 @@ def _apply_latest_summary_checkpoint(messages: list[dict]) -> tuple[list[dict], 
                 leading = leading_context_update_pair(output[:start])
                 if leading:
                     trimmed = [*leading, *trimmed]
+                # No model call answered after the compaction, so this usage predates it.
+                if message['output'][-1] is marker:
+                    messages = [
+                        {key: value for key, value in earlier_message.items() if key != 'usage'}
+                        for earlier_message in messages[: idx + 1]
+                    ] + messages[idx + 1 :]
                 return [
                     *_leading_system_messages(messages[:cut_idx]),
                     *messages[max(0, cut_idx - 1) : cut_idx],
@@ -460,7 +515,7 @@ def _reported_tokens(message: dict) -> int:
         return 0
     # Tool results that end the reply came back after the report, e.g. ones too long for the model to answer.
     outputs = takewhile(lambda item: item.get('type') == 'function_call_output', reversed(message.get('output') or []))
-    return tokens + sum(_estimate_tokens(item) for item in outputs)
+    return tokens + _estimate_output_tokens(list(outputs))
 
 
 def _find_compaction_boundary(messages: list[dict], retention_percentage: int = 40) -> int:
@@ -569,8 +624,8 @@ async def _generate_summary(
     # the compaction request is sent with the provider defaults untouched.
     task_config = await Config.get_many('chat.context_compaction.model')
     context_compaction_model = task_config.get('chat.context_compaction.model')
-    task_model_id = context_compaction_model if context_compaction_model in models else model_id
-    if task_model_id not in models:
+    compaction_model_id = context_compaction_model if context_compaction_model in models else model_id
+    if compaction_model_id not in models:
         raise ValueError('No available model for context compaction')
 
     summary_prompt_template = summary_prompt_template.strip() or DEFAULT_CONTEXT_COMPACTION_PROMPT
@@ -610,7 +665,7 @@ async def _generate_summary(
     # A repeated or transformed boundary cannot safely identify the history to discard.
     if (
         form_data
-        and task_model_id == model_id
+        and compaction_model_id == model_id
         and has_unique_prefix
         and sum(_message_prefix(message) == boundary_prefix for message in form_data['messages']) == 1
     ):
@@ -629,7 +684,7 @@ async def _generate_summary(
             )
         )
         payload = {
-            'model': task_model_id,
+            'model': compaction_model_id,
             'messages': [*copy.deepcopy(form_data['messages']), {'role': 'user', 'content': prompt}],
             'stream': False,
             'metadata': metadata,
@@ -656,7 +711,7 @@ async def _generate_summary(
         user,
     )
     payload = {
-        'model': task_model_id,
+        'model': compaction_model_id,
         'messages': summary_messages,
         'stream': False,
         'metadata': metadata,
@@ -720,13 +775,25 @@ def _estimate_messages_tokens(messages: list[dict]) -> int:
         else:
             total += _estimate_tokens(content)
 
-        total += _estimate_tokens(message.get('output'))
+        total += _estimate_output_tokens(message.get('output'))
         total += _estimate_tokens(message.get('tool_calls'))
         files = message.get('files')
         if files:
             # Inline data is not part of the file tags sent to the model.
             total += _estimate_tokens(BASE64_DATA_URI_RE.sub('', JSONCodec.dumps(files, ensure_ascii=False)))
     return total
+
+
+def _estimate_output_tokens(output: list | None) -> int:
+    return _estimate_tokens(
+        [
+            {key: value for key, value in item.items() if key not in OUTPUT_METADATA_KEYS}
+            if isinstance(item, dict)
+            else item
+            for item in output or []
+        ]
+        or None
+    )
 
 
 def _estimate_tokens(value: Any) -> int:

@@ -58,8 +58,36 @@
 	let expandedResult = false;
 
 	$: if (!open) expandedResult = false;
+
+	// highlight.js ships as an on-demand chunk; loading it at expand time
+	// stalls the card and swaps plain code for highlighted HTML mid-slide.
+	// Warm the module as soon as a program card exists and memoize the
+	// highlighted markup so expanding (and re-expanding) is immediate.
+	let hljsPromise: Promise<any> | null = null;
+	let programHighlighted: string | null = null;
+	let highlightedProgramSource: string | null = null;
+	let programHighlightGeneration = 0;
+	const warmHljs = () => (hljsPromise ??= import('highlight.js'));
+
+	$: if (view?.kind === 'program' && view.code !== highlightedProgramSource) {
+		highlightedProgramSource = view.code;
+		const code = view.code;
+		const generation = ++programHighlightGeneration;
+		warmHljs()
+			.then(({ default: hljs }) => {
+				if (generation !== programHighlightGeneration) return;
+				programHighlighted = hljs.highlight(code, {
+					language: 'python',
+					ignoreIllegals: true
+				}).value;
+			})
+			.catch(() => {
+				if (generation === programHighlightGeneration) programHighlighted = null;
+			});
+	}
+
 	export let buttonClassName =
-		'py-1 text-[0.9375rem] text-base-500 hover:text-base-700 dark:hover:text-base-300 transition';
+		'py-1 text-[0.9375rem] text-base-400 dark:text-base-500 hover:text-base-500 dark:hover:text-base-400 transition';
 
 	const componentId = id || uuidv4();
 
@@ -192,6 +220,9 @@
 				return done
 					? $i18n.t('Fetched {{NAME}}', { NAME })
 					: $i18n.t('Fetching {{NAME}}', { NAME });
+			// Keeps its builtin label, which also covers a failed program.
+			case 'program':
+				return '';
 		}
 	};
 	$: viewLabel =
@@ -279,7 +310,7 @@
 		>
 			<div
 				class="w-full min-w-0 max-w-full font-normal flex items-center gap-2 {isActive
-					? 'shimmer'
+					? 'text-base-400'
 					: ''}"
 			>
 				<!-- Leading: status icon that swaps to the expand chevron on hover -->
@@ -319,17 +350,12 @@
 
 				<!-- Label, with an edit's line counts right after it -->
 				<div class="flex-1 min-w-0 flex items-baseline gap-1.5">
-					<div class="min-w-0 line-clamp-1">
+					<!-- Shimmer sits on the text only; the spinner and chevron stay steady. -->
+					<div class="min-w-0 line-clamp-1 {isActive ? 'shimmer' : ''}">
 						<!-- Short label (below md) -->
-						<span
-							class="@md:hidden text-base-1000 dark:text-base-0"
-							title={displayLabel ? attributes.name : undefined}>{displayLabel || toolName}</span
-						>
+						<span class="@md:hidden">{displayLabel || toolName}</span>
 						<!-- Full label (md and above) -->
-						<span
-							class="hidden @md:inline font-normal"
-							title={displayLabel ? attributes.name : undefined}
-						>
+						<span class="hidden @md:inline font-normal">
 							{#if isRejected}
 								{$i18n.t('Denied {{NAME}}', { NAME: toolName })}
 							{:else if displayLabel}
@@ -389,6 +415,14 @@
 				>
 					{#if view && view.kind !== 'edit'}
 						{@const isTruncated = viewOutput.length > RESULT_PREVIEW_LIMIT && !expandedResult}
+						{#if view.kind === 'program'}
+							<!-- Token colors follow the theme through .program-code in app.css. -->
+							<pre
+								class="program-code text-xs text-base-800 dark:text-base-200 bg-base-50 dark:bg-base-900 rounded-lg p-2.5 max-h-80 overflow-auto"><code
+									class="language-python whitespace-pre font-mono"
+									>{#if programHighlighted === null}{view.code}{:else}{@html programHighlighted}{/if}</code
+								></pre>
+						{/if}
 						{#if view.kind === 'command' || viewOutput}
 							<pre
 								class="text-xs text-base-600 dark:text-base-300 whitespace-pre-wrap break-words font-mono max-h-80 overflow-y-auto">{#if view.kind === 'command'}<span
@@ -414,6 +448,10 @@
 							<div class="text-xs text-red-500 dark:text-red-400">
 								{$i18n.t('Exit code {{CODE}}', { CODE: view.exitCode })}
 							</div>
+						{/if}
+						{#if view.kind === 'program' && view.error}
+							<pre
+								class="text-xs text-red-500 dark:text-red-400 whitespace-pre-wrap break-words font-mono">{view.error}</pre>
 						{/if}
 					{:else if view?.kind === 'edit'}
 						{#each view.files as file, idx (`${file.path}-${idx}`)}

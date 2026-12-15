@@ -41,14 +41,7 @@
 	$: markdownContent = (content ?? '').split('\n').map(stripQuoteMarker).join('\n');
 </script>
 
-<Collapsible
-	{title}
-	open={resolvedOpen}
-	{attributes}
-	{messageDone}
-	{className}
-	buttonClassName={`${buttonClassName} reasoning-detail-toggle`}
->
+<Collapsible {title} open={resolvedOpen} {attributes} {messageDone} {className} {buttonClassName}>
 	<div slot="content">
 		<!-- Same thin rule as a markdown-prose blockquote, without the semantic <blockquote> element -->
 		<div

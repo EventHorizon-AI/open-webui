@@ -14,10 +14,7 @@
 
 	import ChevronUp from '../icons/ChevronUp.svelte';
 	import ChevronDown from '../icons/ChevronDown.svelte';
-	import CodeBlock from '../chat/Messages/CodeBlock.svelte';
-	import Markdown from '../chat/Messages/Markdown.svelte';
-	import Image from './Image.svelte';
-	import FullHeightIframe from './FullHeightIframe.svelte';
+	import Spinner from './Spinner.svelte';
 
 	dayjs.extend(duration);
 	dayjs.extend(relativeTime);
@@ -85,11 +82,23 @@
 				class=" w-full flex items-center justify-between gap-2 {attributes?.done &&
 				attributes?.done !== 'true' &&
 				!messageDone
-					? 'shimmer'
+					? 'text-base-400'
 					: ''}
 			"
 			>
-				<div class="flex-1 min-w-0 line-clamp-1">
+				{#if attributes?.type === 'steps' && attributes?.done !== 'true' && !messageDone}
+					<div>
+						<Spinner className="size-4" />
+					</div>
+				{/if}
+				<!-- Shimmer sits on the text only; the spinner and chevron stay steady. -->
+				<div
+					class="flex-1 min-w-0 line-clamp-1 {attributes?.done &&
+					attributes?.done !== 'true' &&
+					!messageDone
+						? 'shimmer'
+						: ''}"
+				>
 					{#if attributes?.type === 'reasoning'}
 						{#if attributes?.done === 'true' || messageDone}
 							{#if attributes?.duration}
@@ -114,6 +123,38 @@
 							{title}
 						{:else}
 							{$i18n.t('Thinking...')}
+						{/if}
+					{:else if attributes?.type === 'steps'}
+						{#if attributes.done !== 'true'}
+							{#if typeof attributes.duration !== 'number' || attributes.duration < 1}
+								{$i18n.t('Working...')}
+							{:else if attributes.duration < 60}
+								{$i18n.t('Working for {{DURATION}} seconds', {
+									DURATION: Math.round(attributes.duration)
+								})}
+							{:else}
+								{$i18n.t('Working for {{DURATION}}', {
+									DURATION: dayjs
+										.duration(attributes.duration, 'seconds')
+										.locale($i18n.language)
+										.humanize()
+								})}
+							{/if}
+						{:else if typeof attributes.duration !== 'number'}
+							{$i18n.t('Worked')}
+						{:else if attributes.duration < 1}
+							{$i18n.t('Worked for less than a second')}
+						{:else if attributes.duration < 60}
+							{$i18n.t('Worked for {{DURATION}} seconds', {
+								DURATION: Math.round(attributes.duration)
+							})}
+						{:else}
+							{$i18n.t('Worked for {{DURATION}}', {
+								DURATION: dayjs
+									.duration(attributes.duration, 'seconds')
+									.locale($i18n.language)
+									.humanize()
+							})}
 						{/if}
 					{:else if attributes?.type === 'code_interpreter'}
 						{#if attributes?.done === 'true' || messageDone}

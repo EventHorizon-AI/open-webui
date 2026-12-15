@@ -29,8 +29,6 @@ export type OutputItem = {
 	code?: string;
 	lang?: string;
 	duration?: number | string | null;
-	started_at?: number | string | null;
-	ended_at?: number | string | null;
 	action?: Record<string, unknown>;
 	actions?: Array<Record<string, unknown>>;
 	queries?: unknown[];
@@ -50,10 +48,6 @@ export type OutputDetailToken = {
 		running_label?: string;
 		done?: string;
 		duration?: string;
-		// Timing stamped by the backend on reasoning / code-interpreter items
-		// (epoch seconds); `duration` above is derived from the pair.
-		started_at?: string;
-		ended_at?: string;
 		arguments?: string;
 		files?: string;
 		embeds?: string;
@@ -85,14 +79,6 @@ export type OutputDisplayItem =
 			tokens: OutputDetailToken[];
 	  }
 	| {
-			// The reply's process — its tool/code steps plus the content narrated
-			// around them — collapsed into one collapsible group once the message
-			// is done; the answer stays outside (see foldProcessGroups).
-			type: 'process_group';
-			id: string;
-			items: OutputDisplayItem[];
-	  }
-	| {
 			type: 'file';
 			id: string;
 			item: Record<string, unknown>;
@@ -102,6 +88,11 @@ export type OutputDisplayItem =
 			id: string;
 			summary: string;
 			status?: 'in_progress' | 'failed';
+	  }
+	| {
+			type: 'steps';
+			id: string;
+			items: OutputDisplayItem[];
 	  };
 
 type ResponseStreamEvent = {
@@ -424,9 +415,7 @@ function buildReasoningTokenObject(item: OutputItem, isDone: boolean) {
 			// on every streaming render.
 			id: item.id ?? item.call_id ?? '',
 			done: isDone ? 'true' : 'false',
-			duration: String(duration),
-			started_at: stringifyAttribute(item.started_at),
-			ended_at: stringifyAttribute(item.ended_at)
+			duration: String(duration)
 		}
 	};
 }
@@ -470,8 +459,6 @@ function buildCodeInterpreterToken(item: OutputItem, isLastItem: boolean) {
 			type: 'code_interpreter',
 			done: isDone ? 'true' : 'false',
 			duration: String(duration),
-			started_at: stringifyAttribute(item.started_at),
-			ended_at: stringifyAttribute(item.ended_at),
 			output: stringifyAttribute(item.output)
 		}
 	};
@@ -555,62 +542,6 @@ export function isHiddenToolCall(item: OutputItem): boolean {
 }
 
 /**
- * Wall-clock seconds covered by a run of detail tokens.
- *
- * Only reasoning / code-interpreter tokens are timed: the backend stamps
- * `started_at` / `ended_at` (epoch seconds) on them and derives `duration` from the
- * pair; tool calls themselves are not timed. Prefers the span between the earliest
- * start and the latest end - which also counts the tool execution happening between
- * the steps - and falls back to summing the per-token `duration`. Returns 0 when
- * nothing usable was recorded.
- */
-export function getDetailsDurationSeconds(tokens: OutputDetailToken[] = []): number {
-	let earliestStart = Infinity;
-	let latestEnd = -Infinity;
-	let summedDuration = 0;
-
-	for (const token of tokens) {
-		const attributes = token?.attributes;
-		if (attributes?.type !== 'reasoning' && attributes?.type !== 'code_interpreter') {
-			continue;
-		}
-
-		const start = Number(attributes.started_at);
-		if (Number.isFinite(start) && start > 0) {
-			earliestStart = Math.min(earliestStart, start);
-		}
-
-		const end = Number(attributes.ended_at);
-		if (Number.isFinite(end) && end > 0) {
-			latestEnd = Math.max(latestEnd, end);
-		}
-
-		const duration = Number(attributes.duration ?? 0);
-		if (Number.isFinite(duration) && duration > 0) {
-			summedDuration += duration;
-		}
-	}
-
-	if (earliestStart !== Infinity && latestEnd !== -Infinity && latestEnd > earliestStart) {
-		return Math.round(latestEnd - earliestStart);
-	}
-
-	return Math.round(summedDuration);
-}
-
-/**
- * Number of calls a run of detail tokens made: tool calls plus code-interpreter
- * runs. A process group only forms around a non-reasoning detail, i.e. one of
- * these, so the count is never zero for a group.
- */
-export function getDetailCallCount(tokens: OutputDetailToken[] = []): number {
-	return tokens.filter(
-		(token) =>
-			token?.attributes?.type === 'tool_calls' || token?.attributes?.type === 'code_interpreter'
-	).length;
-}
-
-/**
  * Mid-turn compaction appends its output marker at the moment the summary is
  * ready, but the marker chains to the oldest tool call that survived the cut
  * (`call_id`). Relocate the marker right above that call so the dashed line
@@ -646,87 +577,14 @@ function anchorCompactionMarkers(output: OutputItem[]): OutputItem[] {
 	return anchored;
 }
 
-const isProcessDetailItem = (item: OutputDisplayItem): boolean =>
-	item.type === 'detail_single' || item.type === 'detail_group';
-
-const isNonReasoningDetailItem = (item: OutputDisplayItem): boolean =>
-	item.type === 'detail_group'
-		? item.tokens.some((token) => token.attributes?.type !== 'reasoning')
-		: item.type === 'detail_single'
-			? item.token.attributes?.type !== 'reasoning'
-			: false;
-
-// Displayed artifacts are answer material, not process: they never fold.
-const isProcessArtifactItem = (item: OutputDisplayItem): boolean =>
-	item.type === 'visualization' || item.type === 'image' || item.type === 'file';
-
-/**
- * Folds the reply's process into a `process_group`: a pure post-pass over the
- * flat items. The run spans everything up to and including the last detail;
- * what follows is the answer and stays top level. Artifacts are hoisted out of
- * the run, and the run folds only when it holds a non-reasoning detail - a
- * reasoning-only run stays flat, since reasoning is already collapsible.
- */
-function foldProcessGroups(displayItems: OutputDisplayItem[], group: boolean): OutputDisplayItem[] {
-	if (!group) {
-		return displayItems;
-	}
-
-	let lastDetailIndex = -1;
-	displayItems.forEach((item, index) => {
-		if (isProcessDetailItem(item)) {
-			lastDetailIndex = index;
-		}
-	});
-	if (lastDetailIndex < 0 || lastDetailIndex === displayItems.length - 1) {
-		return displayItems;
-	}
-
-	const run: OutputDisplayItem[] = [];
-	const artifacts: OutputDisplayItem[] = [];
-	for (const item of displayItems.slice(0, lastDetailIndex + 1)) {
-		if (isProcessArtifactItem(item)) {
-			artifacts.push(item);
-		} else {
-			run.push(item);
-		}
-	}
-
-	if (!run.some(isNonReasoningDetailItem)) {
-		// A reasoning-and-narration-only run renders the way it always did.
-		return displayItems;
-	}
-
-	return [
-		{
-			type: 'process_group',
-			// Tie the id to the run's first member for stable re-folds.
-			id: `process-group-${run[0].id}`,
-			items: run
-		},
-		...artifacts,
-		...displayItems.slice(lastDetailIndex + 1)
-	];
-}
-
-/**
- * `group` mirrors the message lifecycle: while streaming the caller passes
- * `false` and everything renders the way it always did; the process group
- * forms only once the message is done (see `foldProcessGroups`).
- */
 export function buildOutputDisplayItems(
 	output: OutputItem[] = [],
-	forceInlineFiles = false,
-	group = true
+	forceInlineFiles = false
 ): OutputDisplayItem[] {
 	output = anchorCompactionMarkers(output);
 
 	const displayItems: OutputDisplayItem[] = [];
 	const currentDetailTokens: OutputDetailToken[] = [];
-	// Inline files held back while process grouping is active (see the file
-	// branch below): they are emitted right after the detail run they belong
-	// to, at the next flush, instead of cutting that run in two.
-	const pendingFiles: OutputDisplayItem[] = [];
 	const toolOutputByCallId: Record<string, OutputItem> = {};
 	const toolCallByCallId: Record<string, OutputItem> = {};
 	let idCounter = 0;
@@ -755,7 +613,6 @@ export function buildOutputDisplayItems(
 			});
 		}
 		currentDetailTokens.length = 0;
-		displayItems.push(...pendingFiles.splice(0));
 	};
 
 	output.forEach((item, index) => {
@@ -778,24 +635,12 @@ export function buildOutputDisplayItems(
 
 			const inlineFile = getInlineFileFromToolOutput(call, item);
 			if (inlineFile && (inlineFile.displayed === true || forceInlineFiles)) {
-				if (group) {
-					// Process grouping is active, so the detail run will fold into
-					// one group (and the file is hoisted out as an artifact anyway).
-					// Flushing here would re-cut the run and shift the group's id
-					// on every file, re-rendering (and re-collapsing) the group.
-					pendingFiles.push({
-						type: 'file',
-						id: item.id ?? nextId('file'),
-						item: inlineFile
-					});
-				} else {
-					flushDetails();
-					displayItems.push({
-						type: 'file',
-						id: item.id ?? nextId('file'),
-						item: inlineFile
-					});
-				}
+				flushDetails();
+				displayItems.push({
+					type: 'file',
+					id: item.id ?? nextId('file'),
+					item: inlineFile
+				});
 			}
 			return;
 		}
@@ -876,18 +721,43 @@ export function buildOutputDisplayItems(
 
 	flushDetails();
 
-	const foldedItems = foldProcessGroups(displayItems, group);
-
 	// Providers can reuse item ids across tool-call rounds.
 	const seenIds = new Set<string>();
-	foldedItems.forEach((displayItem, index) => {
+	displayItems.forEach((displayItem, index) => {
 		if (seenIds.has(displayItem.id)) {
 			displayItem.id = `${displayItem.id}-${index}`;
 		}
 		seenIds.add(displayItem.id);
 	});
 
-	return foldedItems;
+	return displayItems;
+}
+
+// Folds a reply's work into one row so only the text after its last tool call stays open,
+// while streaming and after. Anything the user must still see or act on keeps the reply unfolded.
+export function foldOutputSteps(displayItems: OutputDisplayItem[]): OutputDisplayItem[] {
+	let answerStart = displayItems.length;
+	while (answerStart > 0 && displayItems[answerStart - 1].type === 'message') {
+		answerStart--;
+	}
+
+	const steps = displayItems.slice(0, answerStart);
+	const tokens = steps.flatMap((item) =>
+		item.type === 'detail_group' ? item.tokens : item.type === 'detail_single' ? [item.token] : []
+	);
+	if (
+		!steps.every((item) =>
+			['message', 'detail_single', 'detail_group', 'context_compaction'].includes(item.type)
+		) ||
+		!tokens.some((token) => token.attributes.type === 'tool_calls') ||
+		tokens.some((token) =>
+			['pending', 'queued', 'requires_approval'].includes(token.attributes.status ?? '')
+		)
+	) {
+		return displayItems;
+	}
+
+	return [{ type: 'steps', id: 'steps', items: steps }, ...displayItems.slice(answerStart)];
 }
 
 export function getOutputText(output?: OutputItem[] | null): string {

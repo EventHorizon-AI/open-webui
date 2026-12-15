@@ -13,6 +13,7 @@
 	import AdminSettingRow from './AdminSettingRow.svelte';
 	import AdminSettingSection from './AdminSettingSection.svelte';
 	import AdminSettingSaveButton from './AdminSettingSaveButton.svelte';
+	import { getChangedKeys } from '$lib/utils';
 
 	const i18n: any = getContext('i18n');
 
@@ -64,6 +65,9 @@
 	let webConfig: any = null;
 
 	let savedConfig: Record<string, any> | null = null;
+
+	export let dirty = false;
+	$: dirty = getChangedKeys(savedConfig, webConfig).length > 0;
 	$: settingLabels = {
 		ENABLE_WEB_SEARCH: $i18n.t('settings.admin.web.webSearch.label'),
 		ENABLE_WEB_SEARCH_CONFIRMATION: $i18n.t('settings.admin.web.webSearchConfirmation.label'),
@@ -219,31 +223,44 @@
 			webConfig.PLAYWRIGHT_TIMEOUT = webConfig.PLAYWRIGHT_TIMEOUT.toString();
 		}
 
-		// Convert Linkup params JSON string to object before sending
-		const linkupParams =
-			typeof webConfig.LINKUP_SEARCH_PARAMS === 'string' &&
-			webConfig.LINKUP_SEARCH_PARAMS.trim() !== ''
-				? JSON.parse(webConfig.LINKUP_SEARCH_PARAMS)
-				: (webConfig.LINKUP_SEARCH_PARAMS ?? {});
+		let res = null;
+		try {
+			// Convert Linkup params JSON string to object before sending
+			const linkupParams =
+				typeof webConfig.LINKUP_SEARCH_PARAMS === 'string' &&
+				webConfig.LINKUP_SEARCH_PARAMS.trim() !== ''
+					? JSON.parse(webConfig.LINKUP_SEARCH_PARAMS)
+					: (webConfig.LINKUP_SEARCH_PARAMS ?? {});
 
-		const res = await updateRAGConfig(localStorage.token, {
-			web: {
-				...webConfig,
-				EXA_MAX_CONTENT_LENGTH: webConfig.EXA_MAX_CONTENT_LENGTH ?? null,
-				LINKUP_SEARCH_PARAMS: linkupParams
+			res = await updateRAGConfig(localStorage.token, {
+				web: {
+					...webConfig,
+					EXA_MAX_CONTENT_LENGTH: webConfig.EXA_MAX_CONTENT_LENGTH ?? null,
+					LINKUP_SEARCH_PARAMS: linkupParams
+				}
+			});
+			if (!res) throw new Error($i18n.t('Failed to update settings'));
+		} catch (error) {
+			toast.error(
+				error instanceof Error
+					? error.message
+					: Array.isArray(error)
+						? error.map((entry) => entry.msg).join('\n')
+						: String(error)
+			);
+		} finally {
+			// Convert arrays back to strings for display
+			if (Array.isArray(webConfig.WEB_SEARCH_DOMAIN_FILTER_LIST)) {
+				webConfig.WEB_SEARCH_DOMAIN_FILTER_LIST = webConfig.WEB_SEARCH_DOMAIN_FILTER_LIST.join(',');
 			}
-		});
-
-		// Convert arrays back to strings for display
-		if (Array.isArray(webConfig.WEB_SEARCH_DOMAIN_FILTER_LIST)) {
-			webConfig.WEB_SEARCH_DOMAIN_FILTER_LIST = webConfig.WEB_SEARCH_DOMAIN_FILTER_LIST.join(',');
-		}
-		if (Array.isArray(webConfig.YOUTUBE_LOADER_LANGUAGE)) {
-			webConfig.YOUTUBE_LOADER_LANGUAGE = webConfig.YOUTUBE_LOADER_LANGUAGE.join(',');
+			if (Array.isArray(webConfig.YOUTUBE_LOADER_LANGUAGE)) {
+				webConfig.YOUTUBE_LOADER_LANGUAGE = webConfig.YOUTUBE_LOADER_LANGUAGE.join(',');
+			}
 		}
 
 		if (res) {
 			savedConfig = structuredClone(webConfig);
+			saveHandler();
 		}
 	};
 
@@ -293,16 +310,11 @@
 
 <form
 	class="flex h-full flex-col justify-between text-sm"
-	on:submit|preventDefault={async () => {
-		await submitHandler();
-		saveHandler();
+	on:submit|preventDefault={() => {
+		submitHandler();
 	}}
 >
-	<h2 class="text-sm font-medium text-base-900 dark:text-base-0 mb-4">
-		{$i18n.t('settings.admin.web.title')}
-	</h2>
-
-	<div class="flex-1 min-h-0 overflow-y-auto scrollbar-hover pr-1.5">
+	<div class="flex-1 min-h-0 overflow-y-auto scrollbar-hover pe-1.5">
 		{#if webConfig}
 			<AdminSettingSection first title={$i18n.t('settings.admin.web.sections.search.title')}>
 				<AdminSettingRow
@@ -370,7 +382,7 @@
 					{#if webConfig.WEB_SEARCH_ENGINE === 'ollama_cloud'}
 						<div class="mb-2.5 flex w-full flex-col">
 							<div>
-								<div class=" self-center text-xs text-base-600 dark:text-base-400 mb-1">
+								<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 									{$i18n.t('settings.admin.web.ollamaCloudApiKey.label')}
 								</div>
 
@@ -390,7 +402,7 @@
 							<div>
 								<label
 									for="perplexity-search-api-url"
-									class=" self-center text-xs text-base-600 dark:text-base-400 mb-1 block"
+									class=" self-center text-xs text-base-800 dark:text-base-200 mb-1 block"
 								>
 									{$i18n.t('settings.admin.web.perplexitySearchApiUrl.label')}
 								</label>
@@ -412,7 +424,7 @@
 
 						<div class="mb-2.5 flex w-full flex-col">
 							<div>
-								<div class=" self-center text-xs text-base-600 dark:text-base-400 mb-1">
+								<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 									{$i18n.t('settings.admin.web.perplexityApiKey.label')}
 								</div>
 
@@ -432,7 +444,7 @@
 							<div>
 								<label
 									for="searxng-query-url"
-									class=" self-left text-xs text-base-600 dark:text-base-400 mb-1 block"
+									class=" self-left text-xs text-base-800 dark:text-base-200 mb-1 block"
 								>
 									{$i18n.t('settings.admin.web.searxngQueryUrl.label')}
 								</label>
@@ -454,7 +466,7 @@
 							<div class="mb-2.5 flex w-full flex-col">
 								<label
 									for="searxng-language"
-									class=" self-left text-xs text-base-600 dark:text-base-400 mb-1 block"
+									class=" self-left text-xs text-base-800 dark:text-base-200 mb-1 block"
 								>
 									{$i18n.t('settings.admin.web.searxngSearchLanguageAllEnEsDeFrEtc.label')}
 								</label>
@@ -479,7 +491,7 @@
 							<div>
 								<label
 									for="yacy-query-url"
-									class=" self-center text-xs text-base-600 dark:text-base-400 mb-1 block"
+									class=" self-center text-xs text-base-800 dark:text-base-200 mb-1 block"
 								>
 									{$i18n.t('settings.admin.web.yacyInstanceUrl.label')}
 								</label>
@@ -503,7 +515,7 @@
 								<div class="w-full">
 									<label
 										for="yacy-username"
-										class=" self-center text-xs text-base-600 dark:text-base-400 mb-1 block"
+										class=" self-center text-xs text-base-800 dark:text-base-200 mb-1 block"
 									>
 										{$i18n.t('settings.admin.web.yacyUsername.label')}
 									</label>
@@ -518,7 +530,7 @@
 								</div>
 
 								<div class="w-full">
-									<div class=" self-center text-xs text-base-600 dark:text-base-400 mb-1">
+									<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 										{$i18n.t('settings.admin.web.yacyPassword.label')}
 									</div>
 
@@ -533,7 +545,7 @@
 					{:else if webConfig.WEB_SEARCH_ENGINE === 'google_pse'}
 						<div class="mb-2.5 flex w-full flex-col">
 							<div>
-								<div class=" self-center text-xs text-base-600 dark:text-base-400 mb-1">
+								<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 									{$i18n.t('settings.admin.web.googlePseApiKey.label')}
 								</div>
 
@@ -546,7 +558,7 @@
 							<div class="mt-1.5">
 								<label
 									for="google-pse-engine-id"
-									class=" self-center text-xs text-base-600 dark:text-base-400 mb-1 block"
+									class=" self-center text-xs text-base-800 dark:text-base-200 mb-1 block"
 								>
 									{$i18n.t('settings.admin.web.googlePseEngineId.label')}
 								</label>
@@ -568,7 +580,7 @@
 					{:else if webConfig.WEB_SEARCH_ENGINE === 'brave'}
 						<div class="mb-2.5 flex w-full flex-col">
 							<div>
-								<div class=" self-center text-xs text-base-600 dark:text-base-400 mb-1">
+								<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 									{$i18n.t('settings.admin.web.braveSearchApiKey.label')}
 								</div>
 
@@ -582,7 +594,7 @@
 					{:else if webConfig.WEB_SEARCH_ENGINE === 'brave_llm_context'}
 						<div class="mb-2.5 flex w-full flex-col">
 							<div>
-								<div class=" self-center text-xs text-base-600 dark:text-base-400 mb-1">
+								<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 									{$i18n.t('settings.admin.web.braveSearchApiKey.label')}
 								</div>
 
@@ -595,7 +607,7 @@
 							<div class="mt-1.5">
 								<label
 									for="brave-context-tokens"
-									class=" self-center text-xs text-base-600 dark:text-base-400 mb-1 block"
+									class=" self-center text-xs text-base-800 dark:text-base-200 mb-1 block"
 								>
 									{$i18n.t('settings.admin.web.contextTokens.label')}
 								</label>
@@ -620,7 +632,7 @@
 					{:else if webConfig.WEB_SEARCH_ENGINE === 'kagi'}
 						<div class="mb-2.5 flex w-full flex-col">
 							<div>
-								<div class=" self-center text-xs text-base-600 dark:text-base-400 mb-1">
+								<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 									{$i18n.t('settings.admin.web.kagiSearchApiKey.label')}
 								</div>
 
@@ -634,7 +646,7 @@
 					{:else if webConfig.WEB_SEARCH_ENGINE === 'mojeek'}
 						<div class="mb-2.5 flex w-full flex-col">
 							<div>
-								<div class=" self-center text-xs text-base-600 dark:text-base-400 mb-1">
+								<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 									{$i18n.t('settings.admin.web.mojeekSearchApiKey.label')}
 								</div>
 
@@ -648,7 +660,7 @@
 					{:else if webConfig.WEB_SEARCH_ENGINE === 'bocha'}
 						<div class="mb-2.5 flex w-full flex-col">
 							<div>
-								<div class=" self-center text-xs text-base-600 dark:text-base-400 mb-1">
+								<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 									{$i18n.t('settings.admin.web.bochaSearchApiKey.label')}
 								</div>
 
@@ -662,7 +674,7 @@
 					{:else if webConfig.WEB_SEARCH_ENGINE === 'serpstack'}
 						<div class="mb-2.5 flex w-full flex-col">
 							<div>
-								<div class=" self-center text-xs text-base-600 dark:text-base-400 mb-1">
+								<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 									{$i18n.t('settings.admin.web.serpstackApiKey.label')}
 								</div>
 
@@ -676,7 +688,7 @@
 					{:else if webConfig.WEB_SEARCH_ENGINE === 'serper'}
 						<div class="mb-2.5 flex w-full flex-col">
 							<div>
-								<div class=" self-center text-xs text-base-600 dark:text-base-400 mb-1">
+								<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 									{$i18n.t('settings.admin.web.serperApiKey.label')}
 								</div>
 
@@ -690,7 +702,7 @@
 					{:else if webConfig.WEB_SEARCH_ENGINE === 'serphouse'}
 						<div class="mb-2.5 flex w-full flex-col">
 							<div>
-								<div class=" self-center text-xs text-base-600 dark:text-base-400 mb-1">
+								<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 									{$i18n.t('settings.admin.web.serphouseApiKey.label')}
 								</div>
 
@@ -703,7 +715,7 @@
 							<div class="mt-1.5">
 								<label
 									for="serphouse-domain"
-									class=" self-center text-xs text-base-600 dark:text-base-400 mb-1 block"
+									class=" self-center text-xs text-base-800 dark:text-base-200 mb-1 block"
 								>
 									{$i18n.t('settings.admin.web.serphouseDomain.label')}
 								</label>
@@ -725,7 +737,7 @@
 					{:else if webConfig.WEB_SEARCH_ENGINE === 'serply'}
 						<div class="mb-2.5 flex w-full flex-col">
 							<div>
-								<div class=" self-center text-xs text-base-600 dark:text-base-400 mb-1">
+								<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 									{$i18n.t('settings.admin.web.serplyApiKey.label')}
 								</div>
 
@@ -739,7 +751,7 @@
 					{:else if webConfig.WEB_SEARCH_ENGINE === 'tavily'}
 						<div class="mb-2.5 flex w-full flex-col">
 							<div>
-								<div class=" self-center text-xs text-base-600 dark:text-base-400 mb-1">
+								<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 									{$i18n.t('settings.admin.web.tavilyApiKey.label')}
 								</div>
 
@@ -755,7 +767,7 @@
 							<div>
 								<label
 									for="tavily-search-depth"
-									class=" self-center text-xs text-base-600 dark:text-base-400 mb-1 block"
+									class=" self-center text-xs text-base-800 dark:text-base-200 mb-1 block"
 								>
 									{$i18n.t('settings.admin.web.tavilySearchDepth.label')}
 								</label>
@@ -774,7 +786,7 @@
 					{:else if webConfig.WEB_SEARCH_ENGINE === 'staan'}
 						<div class="mb-2.5 flex w-full flex-col">
 							<div>
-								<div class=" self-center text-xs text-base-600 dark:text-base-400 mb-1">
+								<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 									{$i18n.t('Staan API Key')}
 								</div>
 
@@ -800,10 +812,10 @@
 							<AdminSettingField
 								className="mt-1.5"
 								label={$i18n.t('Max Snippets')}
-								forId="staan-max-snippets"
 								description={$i18n.t(
 									'Maximum extra snippets returned per result. Set to 0 to disable them.'
 								)}
+								forId="staan-max-snippets"
 							>
 								<input
 									id="staan-max-snippets"
@@ -818,7 +830,7 @@
 					{:else if webConfig.WEB_SEARCH_ENGINE === 'searchapi'}
 						<div class="mb-2.5 flex w-full flex-col">
 							<div>
-								<div class=" self-center text-xs text-base-600 dark:text-base-400 mb-1">
+								<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 									{$i18n.t('settings.admin.web.searchapiApiKey.label')}
 								</div>
 
@@ -831,7 +843,7 @@
 							<div class="mt-1.5">
 								<label
 									for="searchapi-engine"
-									class=" self-center text-xs text-base-600 dark:text-base-400 mb-1 block"
+									class=" self-center text-xs text-base-800 dark:text-base-200 mb-1 block"
 								>
 									{$i18n.t('settings.admin.web.searchapiEngine.label')}
 								</label>
@@ -853,7 +865,7 @@
 					{:else if webConfig.WEB_SEARCH_ENGINE === 'serpapi'}
 						<div class="mb-2.5 flex w-full flex-col">
 							<div>
-								<div class=" self-center text-xs text-base-600 dark:text-base-400 mb-1">
+								<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 									{$i18n.t('settings.admin.web.serpapiApiKey.label')}
 								</div>
 
@@ -866,7 +878,7 @@
 							<div class="mt-1.5">
 								<label
 									for="serpapi-engine"
-									class=" self-center text-xs text-base-600 dark:text-base-400 mb-1 block"
+									class=" self-center text-xs text-base-800 dark:text-base-200 mb-1 block"
 								>
 									{$i18n.t('settings.admin.web.serpapiEngine.label')}
 								</label>
@@ -890,7 +902,7 @@
 							<div>
 								<label
 									for="jina-api-base-url"
-									class=" self-center text-xs text-base-600 dark:text-base-400 mb-1 block"
+									class=" self-center text-xs text-base-800 dark:text-base-200 mb-1 block"
 								>
 									{$i18n.t('settings.admin.web.jinaApiBaseUrl.label')}
 								</label>
@@ -910,7 +922,7 @@
 							</div>
 
 							<div class="mt-2">
-								<div class=" self-center text-xs text-base-600 dark:text-base-400 mb-1">
+								<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 									{$i18n.t('settings.admin.web.jinaApiKey.label')}
 								</div>
 
@@ -926,7 +938,7 @@
 							<div>
 								<label
 									for="bing-search-v7-endpoint"
-									class=" self-center text-xs text-base-600 dark:text-base-400 mb-1 block"
+									class=" self-center text-xs text-base-800 dark:text-base-200 mb-1 block"
 								>
 									{$i18n.t('settings.admin.web.bingSearchV7Endpoint.label')}
 								</label>
@@ -946,7 +958,7 @@
 							</div>
 
 							<div class="mt-2">
-								<div class=" self-center text-xs text-base-600 dark:text-base-400 mb-1">
+								<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 									{$i18n.t('settings.admin.web.bingSearchV7SubscriptionKey.label')}
 								</div>
 
@@ -960,7 +972,7 @@
 					{:else if webConfig.WEB_SEARCH_ENGINE === 'exa'}
 						<div class="mb-2.5 flex w-full flex-col">
 							<div>
-								<div class=" self-center text-xs text-base-600 dark:text-base-400 mb-1">
+								<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 									{$i18n.t('settings.admin.web.exaApiKey.label')}
 								</div>
 
@@ -973,8 +985,8 @@
 							<AdminSettingField
 								className="mt-1.5"
 								label={$i18n.t('settings.admin.web.maxContentLength.label')}
-								forId="exa-max-content-length"
 								description={$i18n.t('settings.admin.web.maxContentLength.description')}
+								forId="exa-max-content-length"
 							>
 								<input
 									id="exa-max-content-length"
@@ -990,7 +1002,7 @@
 					{:else if webConfig.WEB_SEARCH_ENGINE === 'perplexity'}
 						<div class="mb-2.5 flex w-full flex-col">
 							<div>
-								<div class=" self-center text-xs text-base-600 dark:text-base-400 mb-1">
+								<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 									{$i18n.t('settings.admin.web.perplexityApiKey.label')}
 								</div>
 
@@ -1006,7 +1018,7 @@
 							<div>
 								<label
 									for="perplexity-model"
-									class="self-center text-xs text-base-600 dark:text-base-400 mb-1 block"
+									class="self-center text-xs text-base-800 dark:text-base-200 mb-1 block"
 								>
 									{$i18n.t('settings.admin.web.perplexityModel.label')}
 								</label>
@@ -1031,7 +1043,7 @@
 							<div>
 								<label
 									for="perplexity-search-context-usage"
-									class=" self-center text-xs text-base-600 dark:text-base-400 mb-1 block"
+									class=" self-center text-xs text-base-800 dark:text-base-200 mb-1 block"
 								>
 									{$i18n.t('settings.admin.web.perplexitySearchContextUsage.label')}
 								</label>
@@ -1051,7 +1063,7 @@
 							<div>
 								<label
 									for="microsoft-web-iq-api-base-url"
-									class=" self-center text-xs text-base-600 dark:text-base-400 mb-1 block"
+									class=" self-center text-xs text-base-800 dark:text-base-200 mb-1 block"
 								>
 									{$i18n.t('settings.admin.web.microsoftWebIqApiBaseUrl.label')}
 								</label>
@@ -1071,7 +1083,7 @@
 							</div>
 
 							<div class="mt-2">
-								<div class=" self-center text-xs text-base-600 dark:text-base-400 mb-1">
+								<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 									{$i18n.t('settings.admin.web.microsoftWebIqApiKey.label')}
 								</div>
 
@@ -1085,7 +1097,7 @@
 							<div class="mt-2">
 								<label
 									for="microsoft-web-iq-language"
-									class=" self-center text-xs text-base-600 dark:text-base-400 mb-1 block"
+									class=" self-center text-xs text-base-800 dark:text-base-200 mb-1 block"
 								>
 									{$i18n.t('settings.admin.web.language.label')}
 								</label>
@@ -1103,7 +1115,7 @@
 					{:else if webConfig.WEB_SEARCH_ENGINE === 'sougou'}
 						<div class="mb-2.5 flex w-full flex-col">
 							<div>
-								<div class=" self-center text-xs text-base-600 dark:text-base-400 mb-1">
+								<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 									{$i18n.t('settings.admin.web.sougouSearchApiSid.label')}
 								</div>
 
@@ -1116,7 +1128,7 @@
 						</div>
 						<div class="mb-2.5 flex w-full flex-col">
 							<div>
-								<div class=" self-center text-xs text-base-600 dark:text-base-400 mb-1">
+								<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 									{$i18n.t('settings.admin.web.sougouSearchApiSk.label')}
 								</div>
 
@@ -1132,7 +1144,7 @@
 							<div>
 								<label
 									for="firecrawl-api-base-url"
-									class=" self-center text-xs text-base-600 dark:text-base-400 mb-1 block"
+									class=" self-center text-xs text-base-800 dark:text-base-200 mb-1 block"
 								>
 									{$i18n.t('settings.admin.web.firecrawlApiBaseUrl.label')}
 								</label>
@@ -1152,7 +1164,7 @@
 							</div>
 
 							<div class="mt-2">
-								<div class=" self-center text-xs text-base-600 dark:text-base-400 mb-1">
+								<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 									{$i18n.t('settings.admin.web.firecrawlApiKey.label')}
 								</div>
 
@@ -1166,7 +1178,7 @@
 							<div class="mt-2">
 								<label
 									for="firecrawl-timeout"
-									class=" self-center text-xs text-base-600 dark:text-base-400 mb-1 block"
+									class=" self-center text-xs text-base-800 dark:text-base-200 mb-1 block"
 								>
 									{$i18n.t('settings.admin.web.firecrawlTimeoutS.label')}
 								</label>
@@ -1190,7 +1202,7 @@
 							<div>
 								<label
 									for="external-web-search-url"
-									class=" self-center text-xs text-base-600 dark:text-base-400 mb-1 block"
+									class=" self-center text-xs text-base-800 dark:text-base-200 mb-1 block"
 								>
 									{$i18n.t('settings.admin.web.externalWebSearchUrl.label')}
 								</label>
@@ -1210,7 +1222,7 @@
 							</div>
 
 							<div class="mt-2">
-								<div class=" self-center text-xs text-base-600 dark:text-base-400 mb-1">
+								<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 									{$i18n.t('settings.admin.web.externalWebSearchApiKey.label')}
 								</div>
 
@@ -1226,7 +1238,7 @@
 							<div>
 								<label
 									for="yandex-web-search-url"
-									class=" self-center text-xs text-base-600 dark:text-base-400 mb-1 block"
+									class=" self-center text-xs text-base-800 dark:text-base-200 mb-1 block"
 								>
 									{$i18n.t('settings.admin.web.yandexWebSearchUrl.label')}
 								</label>
@@ -1246,7 +1258,7 @@
 							</div>
 
 							<div class="mt-2">
-								<div class=" self-center text-xs text-base-600 dark:text-base-400 mb-1">
+								<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 									{$i18n.t('settings.admin.web.yandexWebSearchApiKey.label')}
 								</div>
 
@@ -1258,7 +1270,7 @@
 							</div>
 
 							<div class="mb-2.5">
-								<div class=" mb-1 text-xs text-base-600 dark:text-base-400">
+								<div class=" mb-1 text-xs text-base-800 dark:text-base-200">
 									{$i18n.t('settings.admin.web.yandexWebSearchConfig.label')}
 								</div>
 
@@ -1282,7 +1294,7 @@
 					{:else if webConfig.WEB_SEARCH_ENGINE === 'youcom'}
 						<div class="mb-2.5 flex w-full flex-col">
 							<div>
-								<div class=" self-center text-xs text-base-600 dark:text-base-400 mb-1">
+								<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 									{$i18n.t('settings.admin.web.youComApiKey.label')}
 								</div>
 
@@ -1296,7 +1308,7 @@
 					{:else if webConfig.WEB_SEARCH_ENGINE === 'linkup'}
 						<div class="mb-2.5 flex w-full flex-col">
 							<div>
-								<div class=" self-center text-xs text-base-600 dark:text-base-400 mb-1">
+								<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 									{$i18n.t('settings.admin.web.linkupApiKey.label')}
 								</div>
 
@@ -1308,7 +1320,7 @@
 							</div>
 
 							<div class="mt-2">
-								<div class=" self-center text-xs text-base-600 dark:text-base-400 mb-1">
+								<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 									{$i18n.t('settings.admin.web.parameters.label')}
 								</div>
 
@@ -1325,7 +1337,7 @@
 							<div>
 								<label
 									for="openserp-base-url"
-									class=" self-center text-xs text-base-600 dark:text-base-400 mb-1 block"
+									class=" self-center text-xs text-base-800 dark:text-base-200 mb-1 block"
 								>
 									{$i18n.t('settings.admin.web.openserpUrl.label')}
 								</label>
@@ -1350,7 +1362,7 @@
 							<div>
 								<label
 									for="ddgs-backend"
-									class=" self-center text-xs text-base-600 dark:text-base-400 mb-1 block"
+									class=" self-center text-xs text-base-800 dark:text-base-200 mb-1 block"
 								>
 									{$i18n.t('settings.admin.web.ddgsBackend.label')}
 								</label>
@@ -1389,7 +1401,7 @@
 							<div class="w-full">
 								<label
 									for="web-search-result-count"
-									class=" self-center text-xs text-base-600 dark:text-base-400 mb-1 block"
+									class=" self-center text-xs text-base-800 dark:text-base-200 mb-1 block"
 								>
 									{$i18n.t('settings.admin.web.searchResultCount.label')}
 								</label>
@@ -1406,7 +1418,7 @@
 							<div class="w-full">
 								<label
 									for="web-search-concurrent-requests"
-									class=" self-center text-xs text-base-600 dark:text-base-400 mb-1 block"
+									class=" self-center text-xs text-base-800 dark:text-base-200 mb-1 block"
 								>
 									<Tooltip
 										content={$i18n.t('settings.admin.web.searchResultCount.description')}
@@ -1428,20 +1440,20 @@
 						</div>
 					</AdminSettingField>
 
-					<AdminSettingField
+					<AdminSettingRow
 						label={$i18n.t('settings.admin.web.fetchUrlContentLengthLimit.label')}
 						description={$i18n.t('settings.admin.web.fetchUrlContentLengthLimit.description')}
-						forId="web-fetch-max-content-length"
+						let:labelId
 					>
 						<input
-							id="web-fetch-max-content-length"
-							class={inputClass}
+							id={`${labelId}-control`}
+							class="{inputClass} w-28!"
 							placeholder={$i18n.t('No limit')}
 							bind:value={webConfig.WEB_FETCH_MAX_CONTENT_LENGTH}
 							type="number"
 							min="0"
 						/>
-					</AdminSettingField>
+					</AdminSettingRow>
 
 					<AdminSettingField
 						label={$i18n.t('settings.admin.web.domainFilterList.label')}
@@ -1561,7 +1573,7 @@
 						<div>
 							<label
 								for="playwright-ws-url"
-								class=" self-center text-xs text-base-600 dark:text-base-400 mb-1 block"
+								class=" self-center text-xs text-base-800 dark:text-base-200 mb-1 block"
 							>
 								{$i18n.t('settings.admin.web.playwrightWebsocketUrl.label')}
 							</label>
@@ -1583,7 +1595,7 @@
 						<div class="mt-2">
 							<label
 								for="playwright-timeout"
-								class=" self-center text-xs text-base-600 dark:text-base-400 mb-1 block"
+								class=" self-center text-xs text-base-800 dark:text-base-200 mb-1 block"
 							>
 								{$i18n.t('settings.admin.web.playwrightTimeoutMs.label')}
 							</label>
@@ -1606,7 +1618,7 @@
 						<div>
 							<label
 								for="web-loader-firecrawl-api-base-url"
-								class=" self-center text-xs text-base-600 dark:text-base-400 mb-1 block"
+								class=" self-center text-xs text-base-800 dark:text-base-200 mb-1 block"
 							>
 								{$i18n.t('settings.admin.web.firecrawlApiBaseUrl.label')}
 							</label>
@@ -1626,7 +1638,7 @@
 						</div>
 
 						<div class="mt-2">
-							<div class=" self-center text-xs text-base-600 dark:text-base-400 mb-1">
+							<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 								{$i18n.t('settings.admin.web.firecrawlApiKey.label')}
 							</div>
 
@@ -1711,7 +1723,7 @@
 						<div>
 							<label
 								for="tavily-extract-depth"
-								class=" self-center text-xs text-base-600 dark:text-base-400 mb-1 block"
+								class=" self-center text-xs text-base-800 dark:text-base-200 mb-1 block"
 							>
 								{$i18n.t('settings.admin.web.tavilyExtractDepth.label')}
 							</label>
@@ -1732,7 +1744,7 @@
 
 						{#if !webConfig.ENABLE_WEB_SEARCH || webConfig.WEB_SEARCH_ENGINE !== 'tavily'}
 							<div class="mt-2">
-								<div class=" self-center text-xs text-base-600 dark:text-base-400 mb-1">
+								<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 									{$i18n.t('settings.admin.web.tavilyApiKey.label')}
 								</div>
 
@@ -1750,7 +1762,7 @@
 							<div>
 								<label
 									for="web-loader-microsoft-web-iq-api-base-url"
-									class=" self-center text-xs text-base-600 dark:text-base-400 mb-1 block"
+									class=" self-center text-xs text-base-800 dark:text-base-200 mb-1 block"
 								>
 									{$i18n.t('settings.admin.web.microsoftWebIqApiBaseUrl.label')}
 								</label>
@@ -1770,7 +1782,7 @@
 							</div>
 
 							<div class="mt-2">
-								<div class=" self-center text-xs text-base-600 dark:text-base-400 mb-1">
+								<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 									{$i18n.t('settings.admin.web.microsoftWebIqApiKey.label')}
 								</div>
 
@@ -1784,7 +1796,7 @@
 							<div class="mt-2">
 								<label
 									for="web-loader-microsoft-web-iq-language"
-									class=" self-center text-xs text-base-600 dark:text-base-400 mb-1 block"
+									class=" self-center text-xs text-base-800 dark:text-base-200 mb-1 block"
 								>
 									{$i18n.t('settings.admin.web.language.label')}
 								</label>
@@ -1805,7 +1817,7 @@
 						<div>
 							<label
 								for="external-web-loader-url"
-								class=" self-center text-xs text-base-600 dark:text-base-400 mb-1 block"
+								class=" self-center text-xs text-base-800 dark:text-base-200 mb-1 block"
 							>
 								{$i18n.t('settings.admin.web.externalWebLoaderUrl.label')}
 							</label>
@@ -1825,7 +1837,7 @@
 						</div>
 
 						<div class="mt-2">
-							<div class=" self-center text-xs text-base-600 dark:text-base-400 mb-1">
+							<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 								{$i18n.t('settings.admin.web.externalWebLoaderApiKey.label')}
 							</div>
 
@@ -1884,7 +1896,7 @@
 			</AdminSettingSection>
 		{/if}
 	</div>
-	<div class="flex justify-end pt-6 text-sm font-normal">
+	<div class="flex justify-end pt-3 text-sm font-normal">
 		<AdminSettingSaveButton
 			settings={webConfig}
 			{savedConfig}
