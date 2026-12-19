@@ -7,28 +7,28 @@
 
 	import ChevronUp from '$lib/components/icons/ChevronUp.svelte';
 	import ChevronDown from '$lib/components/icons/ChevronDown.svelte';
-	import Spinner from '$lib/components/common/Spinner.svelte';
 	import Sparkles from '$lib/components/icons/Sparkles.svelte';
-	import CheckCircle from '$lib/components/icons/CheckCircle.svelte';
 	import XMark from '$lib/components/icons/XMark.svelte';
 	import FullHeightIframe from '$lib/components/common/FullHeightIframe.svelte';
 	import type { MCPAppEmbed } from '$lib/components/chat/Messages/MCPApp.svelte';
 	import { agentViewName, type AgentView } from '$lib/components/chat/Messages/agentViews';
 	import { toolCallLabel } from '$lib/components/chat/Messages/builtinToolLabels';
+	import { isToolResultError } from '$lib/components/chat/Messages/structuredOutput';
 
 	import { settings } from '$lib/stores';
 
 	const i18n = getContext<Writable<i18nType>>('i18n');
 
-	export let id = '';
-	export let tokens: Array<{
+	type DetailToken = {
 		summary?: string;
 		text?: string;
 		view?: AgentView | null;
+		isError?: boolean;
 		attributes?: {
 			type?: string;
 			name?: string;
 			tool_id?: string;
+			method?: string;
 			display_label?: string;
 			running_label?: string;
 			done?: string;
@@ -38,10 +38,12 @@
 			embeds?: string;
 			arguments?: string;
 		};
-	}> = [];
+	};
+
+	export let id = '';
+	export let tokens: DetailToken[] = [];
 
 	export let messageDone = true;
-	export let groupOpen = false;
 	export let allowEmbeds = false;
 	export let compactPreview = false;
 	export let resolvable = false;
@@ -95,13 +97,6 @@
 		};
 	};
 
-	// "Show reasoning summary only" is read from the settings here instead of
-	// being passed in: in that mode the group's reasoning is previewed instead of
-	// rendered, so it must not keep the header live on its own. A detail group
-	// then follows its own unfinished tool calls and settles as soon as none is
-	// left.
-	$: liveOnActiveToolCalls = $settings?.reasoningPreviewOnly ?? false;
-
 	function parseJSONString(str: string) {
 		try {
 			return parseJSONString(JSON.parse(str));
@@ -110,79 +105,28 @@
 		}
 	}
 
-	function isToolResultError(value: unknown): boolean {
-		if (typeof value === 'string') {
-			const text = value.trim().toLowerCase();
-			if (
-				text.startsWith('error:') ||
-				text.startsWith('exception:') ||
-				text.startsWith('traceback') ||
-				text.startsWith('http error!')
-			) {
-				return true;
-			}
-		}
-
-		let parsed = value;
-		while (typeof parsed === 'string') {
-			try {
-				parsed = JSON.parse(parsed);
-			} catch {
-				break;
-			}
-		}
-		if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return false;
-
-		const result = parsed as Record<string, unknown>;
-		const error = result.error;
-		if (
-			(typeof error === 'string' && error.trim().length > 0) ||
-			(typeof error === 'object' && error !== null)
-		) {
-			return true;
-		}
-
-		const status = typeof result.status === 'string' ? result.status.trim().toLowerCase() : '';
-		if (status === 'error' || status === 'failed') return true;
-
-		const message = result.message;
-		return (
-			(result.success === false || result.ok === false) &&
-			((typeof message === 'string' && message.trim().length > 0) ||
-				(typeof message === 'object' && message !== null))
-		);
-	}
-
 	$: toolCallCount = tokens.filter((t) => t?.attributes?.type === 'tool_calls').length;
+	$: reasoningCount = tokens.filter((t) => t?.attributes?.type === 'reasoning').length;
 	$: pendingToolTokens = tokens.filter(
 		(t) => t?.attributes?.type === 'tool_calls' && t?.attributes?.status === 'pending'
 	);
-	// A tool call counts as unfinished until its result (or a terminal status)
-	// lands: awaiting approval, preparing and executing all count as active.
-	const isActiveToolCall = (token: (typeof tokens)[number]) => {
-		const attributes = token?.attributes;
-		return (
-			attributes?.type === 'tool_calls' &&
-			attributes.status !== 'rejected' &&
-			attributes.status !== 'failed' &&
-			attributes.status !== 'incomplete' &&
-			attributes.done !== 'true'
-		);
-	};
-
-	$: hasActiveToolCalls = tokens.some(isActiveToolCall);
 	$: hasActiveDetails = tokens.some((token) => {
 		const attributes = token?.attributes;
 		if (attributes?.type === 'tool_calls') {
-			return isActiveToolCall(token);
+			return (
+				// A call waiting on the user is not the model working.
+				!['pending', 'queued', 'requires_approval'].includes(attributes.status ?? '') &&
+				attributes.status !== 'rejected' &&
+				attributes.status !== 'failed' &&
+				attributes.status !== 'incomplete' &&
+				attributes.done !== 'true'
+			);
 		}
 		return !messageDone && attributes?.done && attributes.done !== 'true';
 	});
 	$: hasRejected = tokens.some(
 		(t) => t?.attributes?.type === 'tool_calls' && t?.attributes?.status === 'rejected'
 	);
-	// Only the last tool call determines the group's error state: earlier
-	// failures that were retried successfully should not show as errors.
 	$: lastToolCallFailed = (() => {
 		const lastToolCall = tokens.filter((t) => t?.attributes?.type === 'tool_calls').pop();
 		if (!lastToolCall) return false;
@@ -202,7 +146,8 @@
 		const result: Array<{ name: string; embed: string | MCPAppEmbed; args: string }> = [];
 		for (const t of tokens) {
 			if (t?.attributes?.type !== 'tool_calls') continue;
-			const raw = decode(t.attributes?.embeds ?? '');
+			if (!t.attributes?.embeds) continue;
+			const raw = decode(t.attributes.embeds);
 			try {
 				const parsed = parseJSONString(raw);
 				if (Array.isArray(parsed) && parsed.length > 0) {
@@ -219,9 +164,10 @@
 		return result;
 	})();
 
-	// Agent tool calls read as what they did ("Ran 2 commands · Read 3 files").
-	$: actionText = (() => {
-		const views = tokens.flatMap((t) => (t?.view ? [t.view] : []));
+	const isActiveCall = (token: DetailToken) => token?.view && token.attributes?.done !== 'true';
+
+	const buildActionText = (sourceTokens: DetailToken[]) => {
+		const views = sourceTokens.flatMap((t) => (t?.view ? [t.view] : []));
 		if (!views.length) return '';
 		const count = (kind: AgentView['kind']) => views.filter((view) => view.kind === kind).length;
 		const unique = (paths: string[]) => new Set(paths).size;
@@ -236,15 +182,7 @@
 		const fetched = count('fetch');
 		const programs = count('program');
 		const running = new Set(
-			tokens.flatMap((t) =>
-				t?.view &&
-				t.attributes?.done !== 'true' &&
-				!['rejected', 'failed', 'incomplete', 'pending', 'queued'].includes(
-					t.attributes?.status ?? ''
-				)
-					? [t.view.kind]
-					: []
-			)
+			sourceTokens.filter(isActiveCall).flatMap((t) => (t.view ? [t.view.kind] : []))
 		);
 
 		const parts = [];
@@ -329,8 +267,16 @@
 						: $i18n.t('Ran {{COUNT}} programs', { COUNT: programs })
 			);
 
-		return parts.join(' · ');
-	})();
+		return parts.join(', ');
+	};
+
+	// While the model works, the row shows only its latest step, so the action
+	// summary is that step's own ("Running 1 command") — never an aggregate
+	// count of every call in the group. The full summary returns when done.
+	$: latestViewToken = !messageDone
+		? tokens.filter((t) => t?.attributes?.type === 'tool_calls' && t?.view).at(-1)
+		: undefined;
+	$: actionText = latestViewToken ? buildActionText([latestViewToken]) : buildActionText(tokens);
 
 	$: summaryText = (() => {
 		const parts = [];
@@ -346,7 +292,7 @@
 				});
 
 			const toolParts = Object.entries(nameCounts).map(([name, count]) =>
-				count > 1 ? `${name} ×${count}` : name
+				count > 1 ? `${count} ${name}` : name
 			);
 			parts.push(...toolParts);
 		}
@@ -359,32 +305,10 @@
 			}
 		}
 
-		const detail = parts.join(' · ');
+		const detail = parts.join(', ');
 		return detail;
 	})();
 
-	// The newest reasoning token in the group, if any.
-	$: newestReasoningToken = (() => {
-		for (let i = tokens.length - 1; i >= 0; i--) {
-			const token = tokens[i];
-			if (token?.attributes?.type === 'reasoning') return token;
-		}
-		return null;
-	})();
-
-	// The details header surfaces a preview while that reasoning is still
-	// streaming; once the block finishes it falls back to the tool summary so it
-	// does not keep echoing a stale thought. Expanding the group hides the preview
-	// too, falling back to the tool summary as if there were no preview.
-	$: latestReasoningPreview =
-		!open && !messageDone && newestReasoningToken?.attributes?.done !== 'true'
-			? (newestReasoningToken?.summary ?? '')
-			: '';
-
-	// Adopted from upstream/main: the flat label built from the tool calls'
-	// display/running labels. It follows the HEAD error semantics
-	// (lastToolCallFailed) instead of upstream's hasError, so a retried failure
-	// that ends well does not suppress the label.
 	$: toolLabels = tokens
 		.filter((token) => token.attributes?.type === 'tool_calls')
 		.map((token) =>
@@ -395,20 +319,17 @@
 				: toolCallLabel(
 						token.attributes,
 						token.attributes?.done === 'true',
-						token.attributes?.status === 'failed' ||
-							(token.attributes?.done === 'true' && isToolResultError(decode(token.text ?? ''))),
+						token.isError ??
+							(token.attributes?.status === 'failed' ||
+								(token.attributes?.done === 'true' && isToolResultError(decode(token.text ?? '')))),
 						$i18n.t
 					)
 		);
 	$: toolNames = tokens
 		.filter((token) => token.attributes?.type === 'tool_calls')
 		.map((token) => (token.view ? agentViewName(token.view) : (token.attributes?.name ?? 'tool')));
-
-	// Identical labels collapse with a count ("Generated image ×2"), matching
-	// summaryText, so repeated calls don't repeat. First-occurrence order is
-	// kept. View calls read as counts of what they did ("Ran 2 commands ·
-	// Searched code"), the action summary taking precedence over both the tool
-	// labels and the raw view names.
+	// Identical labels collapse with a count ("Generated image ×2"); view calls
+	// read as the action summary ("Ran 2 commands"), never as raw commands.
 	const collapseCounts = (entries: string[]): string[] => {
 		const counts: Record<string, number> = {};
 		entries.forEach((entry) => (counts[entry] = (counts[entry] || 0) + 1));
@@ -422,12 +343,27 @@
 			.map((entry) => (counts[entry] > 1 ? `${entry} ×${counts[entry]}` : entry));
 	};
 	$: groupLabel = (() => {
-		if (
-			hasRejected ||
-			pendingToolTokens.length > 0 ||
-			codeInterpreterCount > 0 ||
-			!toolLabels.some(Boolean)
-		) {
+		// A streaming reasoning preview is the row's latest state.
+		if (!messageDone) {
+			const lastToken = tokens.at(-1);
+			if (
+				lastToken?.attributes?.type === 'reasoning' &&
+				lastToken.attributes?.done !== 'true' &&
+				lastToken.summary
+			) {
+				return lastToken.summary;
+			}
+
+			// While the model works, the row shows only its latest call, even
+			// when the group has no aggregate label. View calls read as their
+			// action summary, never as the raw command line, path or query.
+			const lastToolCall = tokens.filter((t) => t?.attributes?.type === 'tool_calls').at(-1);
+			if (lastToolCall) {
+				return toolLabels.at(-1) || (lastToolCall.view ? actionText : toolNames.at(-1));
+			}
+		}
+
+		if (pendingToolTokens.length > 0 || codeInterpreterCount > 0 || !toolLabels.some(Boolean)) {
 			return '';
 		}
 
@@ -436,13 +372,8 @@
 			.map((label, index) => (toolCallTokens[index]?.view ? '' : label || toolNames[index]))
 			.filter(Boolean);
 
-		return [...collapseCounts(entries), actionText].filter(Boolean).join(' · ');
+		return [...collapseCounts(entries), actionText].filter(Boolean).join(', ');
 	})();
-
-	// The header's status icon follows this. With "show reasoning summary only"
-	// the reasoning is previewed instead of rendered, so the header follows the
-	// group's unfinished tool calls and stops spinning once none is left.
-	$: groupLive = liveOnActiveToolCalls ? hasActiveToolCalls : groupOpen || hasActiveDetails;
 </script>
 
 <div {id} class="w-full min-w-0">
@@ -450,87 +381,49 @@
 		<div
 			role="button"
 			tabindex="0"
-			class="group/groupheader flex-1 min-w-0 py-0.5 text-left {compactPreview
+			class="flex-1 min-w-0 py-0.5 text-start {compactPreview
 				? 'text-xs'
 				: 'text-[0.90625rem]'} text-base-400 dark:text-base-500 hover:text-base-500 dark:hover:text-base-400 transition cursor-pointer"
-			aria-label={$i18n.t('Toggle details')}
 			aria-expanded={open}
 			on:click={() => {
 				open = !open;
 			}}
 			on:keydown={(event) => {
+				if (event.target !== event.currentTarget) return;
 				if (event.key === 'Enter' || event.key === ' ') {
 					event.preventDefault();
 					open = !open;
 				}
 			}}
 		>
-			<div class="flex items-center gap-2 min-w-0">
-				<!-- Leading: status icon swaps to the expand chevron on hover. -->
-				<div class="relative flex size-4 shrink-0 items-center justify-center self-center">
-					<div class="flex group-hover/groupheader:invisible">
-						{#if groupLive}
-							<Spinner className="size-4" />
-						{:else if hasRejected}
-							<div class="text-red-400 dark:text-red-500">
-								<XMark className="size-4" strokeWidth="2.5" />
-							</div>
-						{:else if toolCallCount > 0 && lastToolCallFailed}
-							<div class="text-red-500 dark:text-red-400">
-								<XMark className="size-4" strokeWidth="2.5" />
-							</div>
-						{:else if toolCallCount > 0}
-							<div class="text-emerald-500 dark:text-emerald-400">
-								<CheckCircle className="size-4" strokeWidth="2" />
-							</div>
-						{:else}
-							<div class="text-base-400 dark:text-base-500">
-								<Sparkles className="size-3.5" />
-							</div>
+			<div class="flex items-center gap-1.5 min-w-0">
+				{#if !hasActiveDetails && toolCallCount === 0}
+					<Sparkles className="size-3.5 shrink-0" />
+				{/if}
+
+				<!-- Summary text -->
+				<div class="min-w-0 flex items-center gap-1.5">
+					<div class="min-w-0 line-clamp-1">
+						{#if groupLabel}
+							<span class="text-base-400 dark:text-base-500 {hasActiveDetails ? 'shimmer' : ''}"
+								>{groupLabel}</span
+							>
+						{:else if actionText || summaryText}
+							<span class="text-base-500 {hasActiveDetails ? 'shimmer' : ''}"
+								>{[actionText, summaryText].filter(Boolean).join(', ')}</span
+							>
 						{/if}
 					</div>
 
-					<div
-						class="absolute inset-0 hidden items-center justify-center group-hover/groupheader:flex text-base-400 dark:text-base-500"
-					>
-						{#if open}
-							<ChevronUp strokeWidth="3.5" className="size-3" />
-						{:else}
-							<ChevronDown strokeWidth="3.5" className="size-3" />
-						{/if}
-					</div>
-				</div>
-
-				<!-- Summary text: the shimmer follows `groupLive`, the same condition
-				     that drives the status icon, so the two can never disagree. -->
-				<div class="min-w-0 flex flex-1 items-center gap-1.5">
-					{#if latestReasoningPreview}
-						<!-- A streaming preview replaces the summary, tool labels included. -->
-						<!-- `w-fit` keeps the shimmer band hugging the text, matching every
-						     other shimmer usage instead of sweeping the full row width. -->
-						<span class="block w-fit max-w-full min-w-0 truncate {groupLive ? 'shimmer' : ''}"
-							>{latestReasoningPreview}</span
-						>
-					{:else if groupLabel}
-						<span
-							class="block w-fit max-w-full min-w-0 truncate text-base-400 dark:text-base-500 transition {groupLive
-								? 'shimmer'
-								: 'group-hover/groupheader:text-base-700 dark:group-hover/groupheader:text-base-300'}"
-							>{groupLabel}</span
-						>
-					{:else if actionText || summaryText}
-						<span
-							class="block w-fit max-w-full min-w-0 truncate text-base-500 dark:text-base-400 transition {groupLive
-								? 'shimmer'
-								: 'group-hover/groupheader:text-base-700 dark:group-hover/groupheader:text-base-300'}"
-							>{[actionText, summaryText].filter(Boolean).join(' · ')}</span
-						>
+					<!-- Failed or denied -->
+					{#if !hasActiveDetails && (hasRejected || lastToolCallFailed)}
+						<div class="shrink-0"><XMark className="size-4" /></div>
 					{/if}
 				</div>
 
 				{#if resolvable && pendingToolTokens.length === 1 && pendingToolTokens[0]?.attributes?.name !== 'ask_user'}
 					{@const pendingCallId = pendingToolTokens[0]?.attributes?.id ?? ''}
-					<span class="flex gap-1 shrink-0">
+					<span class="ml-auto flex gap-1 shrink-0">
 						<button
 							type="button"
 							class="tool-call-allow-button text-[0.6875rem] px-2.5 py-0.5 rounded-md text-base-600 dark:text-base-300 bg-base-100 dark:bg-base-0/8 hover:bg-base-200 dark:hover:bg-base-0/12 transition-colors duration-100 disabled:opacity-50"
@@ -548,6 +441,15 @@
 							{$i18n.t('Deny')}
 						</button>
 					</span>
+				{:else}
+					<!-- Chevron -->
+					<div class="flex shrink-0 self-center text-base-400 dark:text-base-500">
+						{#if open}
+							<ChevronUp strokeWidth="3.5" className="size-3" />
+						{:else}
+							<ChevronDown strokeWidth="3.5" className="size-3" />
+						{/if}
+					</div>
 				{/if}
 			</div>
 		</div>

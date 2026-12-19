@@ -13,6 +13,7 @@ from open_webui.models.folders import Folder, FolderModel, Folders
 from open_webui.models.memories import Memories
 from open_webui.utils.access_control import has_permission
 from open_webui.utils.access_control.folders import has_folder_access
+from open_webui.utils.auth import get_verified_user_by_id
 from open_webui.utils.chat_id import is_saved_chat_id
 from open_webui.utils.json_codec import JSONCodec
 from open_webui.utils.misc import get_content_from_message, get_last_user_message_item
@@ -46,7 +47,14 @@ def memory_vector_text(content: str, path: str | None = None) -> str:
 
 
 def memory_label(memory) -> str:
-    return f'{memory.path}: {memory.content}' if memory.path else memory.content
+    label = memory.content
+    return f'{label} (added by {memory.user.name})' if memory.folder_id and memory.user else label
+
+
+def memory_line(item: dict) -> str:
+    """A recall item as one legacy line: the path prefix in front of the label."""
+    path = item.get('path')
+    return f'{path}: {item["label"]}' if path else item['label']
 
 
 def _path_parts(path: str | None) -> list[str]:
@@ -257,7 +265,7 @@ async def get_memory_folder(user, metadata: dict | None) -> FolderModel | None:
     """The folder a chat's memories belong to: the saved chat's folder, else the one a temporary chat names."""
     metadata = metadata or {}
     chat_id = metadata.get('chat_id')
-    folder_id = await Chats.get_chat_folder_id(chat_id, user.id) if is_saved_chat_id(chat_id) else None
+    folder_id = await Chats.get_chat_folder_id(chat_id, None) if is_saved_chat_id(chat_id) else None
     folder_id = folder_id or metadata.get('folder_id')
     folder = await Folders.get_folder_by_id(folder_id) if folder_id else None
     if not folder or (user.role != 'admin' and not await has_folder_access(user.id, folder, 'read', db=None)):
@@ -297,7 +305,10 @@ def validate_memory_operations(form_data) -> list[dict]:
             op['content'] = clean_memory_content(op.get('content'))
             if op.get('type') is not None:
                 op['type'] = Memories.normalize_memory_type(op.get('type'))
-            op['path'] = clean_memory_path(op.get('path'))
+            if op.get('path') is None:
+                op.pop('path')  # Left out: keep the saved path. An empty one clears it.
+            else:
+                op['path'] = clean_memory_path(op.get('path'))
         elif action == 'move':
             if not op.get('id'):
                 raise HTTPException(status_code=400, detail='Memory id is required for move')
@@ -356,7 +367,7 @@ def render_memory_items(items: list[dict]) -> str:
         ('Memory Neighborhood', 'neighborhood'),
         ('Relevant Context', 'context'),
     ):
-        lines = [f'- {item["label"]}' for item in items if item['type'] == memory_type]
+        lines = [f'- {memory_line(item)}' for item in items if item['type'] == memory_type]
         if lines:
             parts.append(f'[{title}]\n' + '\n'.join(lines))
     return '\n\n'.join(parts)
@@ -367,10 +378,12 @@ async def recall_memory_items(
 ) -> list[dict] | None:
     """Recall memory items for the latest user message.
 
-    Returns a list of ``{'id', 'type', 'label'}`` items that fit the configured
+    Returns a list of ``{'id', 'type', 'path', 'label'}`` items that fit the configured
     char budgets, or None when recall did not run (capability disabled, no
-    message, or nothing to query). An empty list means recall ran and found
-    nothing relevant, so callers can report previously recalled items as gone.
+    message, or nothing to query). ``label`` holds the bare content and
+    ``path`` the memory path, so each renderer composes ``path: content``
+    itself. An empty list means recall ran and found nothing relevant, so
+    callers can report previously recalled items as gone.
     """
     if not model_allows_memory(model):
         return None
@@ -393,7 +406,9 @@ async def recall_memory_items(
 
         # Lines already rendered earlier are dropped below, so ask for more
         # than are kept.
-        results = await query_memory(request, QueryMemoryForm(content=query, k=16), user)
+        results = await query_memory(
+            request, QueryMemoryForm(content=query, k=16, folder_id=folder.id if folder else None), user
+        )
     except Exception as e:
         log.debug(e)
 
@@ -440,9 +455,9 @@ def _recalled_items(query: str, all_memories: list, results: Any, sent: str = ''
         ('user', [memory for memory in (all_memories or []) if memory.type == 'user' and not memory.folder_id]),
         ('folder', [memory for memory in (all_memories or []) if memory.type == 'user' and memory.folder_id]),
     ):
-        for memory in sorted(rows, key=lambda item: (item.path or '', item.updated_at or 0, item.id or '')):
+        for memory in sorted(rows, key=lambda item: (-(item.updated_at or 0), item.id or '')):
             seen_ids.add(memory.id)
-            sections[key].append({'id': memory.id, 'type': key, 'label': memory_label(memory)})
+            sections[key].append({'id': memory.id, 'type': key, 'path': memory.path, 'label': memory_label(memory)})
 
     for hint in memory_path_hints(query, all_memories):
         for memory in search_memory_rows(
@@ -454,20 +469,22 @@ def _recalled_items(query: str, all_memories: list, results: Any, sent: str = ''
             if memory.id in seen_ids:
                 continue
             seen_ids.add(memory.id)
-            sections['neighborhood'].append({'id': memory.id, 'type': 'neighborhood', 'label': memory_label(memory)})
+            sections['neighborhood'].append(
+                {'id': memory.id, 'type': 'neighborhood', 'path': memory.path, 'label': memory_label(memory)}
+            )
 
     for item in _recalled_search_items(results, seen_ids):
         seen_ids.add(item['id'])
         sections[item['type']].append(item)
 
-    # Alphabetical within each section, matching the legacy rendering order.
+    # Recency within each section, matching the most recently changed memories first.
     ordered = []
     for key in ('user', 'folder', 'neighborhood', 'context'):
-        ordered.extend(sorted(sections[key], key=lambda item: (item['label'].casefold(), item['label'])))
+        ordered.extend(sections[key])
 
     # Incremental recall: leave out lines an earlier recall this request already sent.
     if sent:
-        ordered = [item for item in ordered if f'- {item["label"]}\n' not in sent]
+        ordered = [item for item in ordered if f'- {memory_line(item)}\n' not in sent]
     return ordered
 
 
@@ -496,9 +513,8 @@ def _recalled_search_items(results: Any, seen_ids: set) -> list[dict]:
         content = str(doc)
         if metadata.get('path') and content.startswith(f'{metadata.get("path")}\n'):
             content = content[len(metadata.get('path')) + 1 :]
-        label = f'{metadata.get("path")}: {content}' if metadata.get('path') else content
         memory_type = Memories.normalize_memory_type(metadata.get('type'))
-        items.append({'id': memory_id, 'type': memory_type, 'label': label})
+        items.append({'id': memory_id, 'type': memory_type, 'path': metadata.get('path'), 'label': content})
     return items
 
 
@@ -512,7 +528,7 @@ def _apply_recall_budgets(items: list[dict], user_limit: int, context_limit: int
     for item in items:
         if item['type'] != 'user':
             continue
-        line = f'- {item["label"]}'
+        line = f'- {memory_line(item)}'
         if used + len(line) + 1 > user_limit:
             continue
         kept.append(item)
@@ -521,7 +537,7 @@ def _apply_recall_budgets(items: list[dict], user_limit: int, context_limit: int
     for item in items:
         if item['type'] == 'user':
             continue
-        line = f'- {item["label"]}'
+        line = f'- {memory_line(item)}'
         if used + len(line) + 1 > context_limit:
             break
         kept.append(item)
@@ -621,7 +637,8 @@ async def _review_memory(
         user.id, folder.id if folder else None, folder_only=is_folder_only(folder)
     )
     existing_lines = [
-        f'- id={memory.id} type={memory.type} path={memory.path or ""} content={memory.content}'
+        f'- id={memory.id} scope={"folder" if memory.folder_id else "account"} '
+        f'type={memory.type} path={memory.path or ""} content={memory.content}'
         for memory in (existing_memories or [])[:80]
     ]
 
@@ -654,13 +671,21 @@ async def _review_memory(
         user=user,
         model_id=model_id,
         metadata=metadata,
+        in_folder=bool(folder),
         existing_text='\n'.join(existing_lines) if existing_lines else '(none)',
         transcript='\n\n'.join(transcript_lines),
     )
     if operations:
-        from open_webui.routers.memories import UpdateMemoriesForm, update_memories
+        if not await get_verified_user_by_id(user.id):
+            return
+        from open_webui.routers.memories import UpdateMemoriesForm, apply_memory_updates
 
-        await update_memories(request, UpdateMemoriesForm(operations=operations, source='background_review'), user)
+        await apply_memory_updates(
+            request,
+            UpdateMemoriesForm(operations=operations, source='background_review'),
+            user,
+            metadata=metadata,
+        )
 
 
 async def _generate_memory_operations(
@@ -669,12 +694,19 @@ async def _generate_memory_operations(
     user,
     model_id: str,
     metadata: dict,
+    in_folder: bool,
     existing_text: str,
     transcript: str,
 ) -> list[dict[str, Any]]:
     from open_webui.utils.chat import generate_chat_completion
     from open_webui.utils.task import task_response_format
 
+    folder_rule = (
+        '\n- Added memories are shared with everyone who can open this folder. '
+        'Do not copy personal details from scope=account memories into them.'
+        if in_folder
+        else ''
+    )
     review_prompt = f"""Review the completed conversation turn and decide whether long-term memory should change.
 
 Memory types:
@@ -688,7 +720,7 @@ Rules:
 - Use path when there is a clear path for the memory.
 - Leave path empty when there is no clear place for the memory.
 - Prefer replace/move/remove over duplicate add when an existing memory should change.
-- Do not invent type, status, trait, score, importance, or stability schemas.
+- Do not invent type, status, trait, score, importance, or stability schemas.{folder_rule}
 - Return only JSON in this shape:
   {{"operations":[
     {{"action":"add","type":"user|context","path":"...","content":"..."}},
