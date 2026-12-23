@@ -4499,6 +4499,8 @@
 	"settings.admin.interface.reasoningSummaryModel.label": "",
 	"settings.admin.interface.reasoningSummaryPrompt.description": "",
 	"settings.admin.interface.reasoningSummaryPrompt.label": "",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.description": "",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.label": "",
 	"settings.admin.interface.retainedMessages.description": "পুরোনো মেসেজের সারসংক্ষেপ তৈরির পর সাম্প্রতিক মেসেজের যত শতাংশ রাখা হবে।",
 	"settings.admin.interface.retainedMessages.label": "রাখা মেসেজসমূহ",
 	"settings.admin.interface.retrievalQueryGeneration.description": "জ্ঞান পুনরুদ্ধারের জন্য ব্যবহারকারীর অনুরোধ পুনরায় লিখুন।",

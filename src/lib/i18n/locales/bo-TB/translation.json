@@ -4499,6 +4499,8 @@
 	"settings.admin.interface.reasoningSummaryModel.label": "",
 	"settings.admin.interface.reasoningSummaryPrompt.description": "",
 	"settings.admin.interface.reasoningSummaryPrompt.label": "",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.description": "",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.label": "",
 	"settings.admin.interface.retainedMessages.description": "འཕྲིན་རྙིང་པ་བསྡུས་རྗེས་ཉར་རྒྱུའི་ཉེ་དུས་འཕྲིན་གྱི་བརྒྱ་ཆ།",
 	"settings.admin.interface.retainedMessages.label": "ཉར་བའི་འཕྲིན།",
 	"settings.admin.interface.retrievalQueryGeneration.description": "ཤེས་བྱ་ལེན་ཚུར་བྱེད་ཆེད་བེད་སྤྱོད་མཁན་གྱི་རེ་ཞུ་བསྐྱར་འབྲི།",

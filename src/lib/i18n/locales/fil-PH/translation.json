@@ -4501,6 +4501,8 @@
 	"settings.admin.interface.reasoningSummaryModel.label": "",
 	"settings.admin.interface.reasoningSummaryPrompt.description": "",
 	"settings.admin.interface.reasoningSummaryPrompt.label": "",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.description": "",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.label": "",
 	"settings.admin.interface.retainedMessages.description": "Porsyento ng mga kamakailang mensaheng pananatilihin pagkatapos ibuod ang mas lumang mga mensahe.",
 	"settings.admin.interface.retainedMessages.label": "Mga Pinanatiling Mensahe",
 	"settings.admin.interface.retrievalQueryGeneration.description": "Muling isulat ang mga request ng gumagamit para sa retrieval ng kaalaman.",

@@ -4499,6 +4499,8 @@
 	"settings.admin.interface.reasoningSummaryModel.label": "推理摘要生成模型",
 	"settings.admin.interface.reasoningSummaryPrompt.description": "控制摘要风格与输出字段。",
 	"settings.admin.interface.reasoningSummaryPrompt.label": "推理摘要提示词",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.description": "未达到分块大小的推理文本将不会被摘要。",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.label": "跳过较小的推理文本",
 	"settings.admin.interface.retainedMessages.description": "更旧消息被摘要后保留的近期消息百分比。",
 	"settings.admin.interface.retainedMessages.label": "保留的消息",
 	"settings.admin.interface.retrievalQueryGeneration.description": "重写用户请求以进行知识检索。",

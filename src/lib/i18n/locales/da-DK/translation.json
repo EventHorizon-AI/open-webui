@@ -4499,6 +4499,8 @@
 	"settings.admin.interface.reasoningSummaryModel.label": "",
 	"settings.admin.interface.reasoningSummaryPrompt.description": "",
 	"settings.admin.interface.reasoningSummaryPrompt.label": "",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.description": "",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.label": "",
 	"settings.admin.interface.retainedMessages.description": "Procentdel af de seneste beskeder, der bevares, efter at ældre beskeder er opsummeret.",
 	"settings.admin.interface.retainedMessages.label": "Bevarede beskeder",
 	"settings.admin.interface.retrievalQueryGeneration.description": "Omskriv brugeranmodninger til videnssøgning.",

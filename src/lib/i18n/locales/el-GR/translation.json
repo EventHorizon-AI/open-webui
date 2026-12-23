@@ -4499,6 +4499,8 @@
 	"settings.admin.interface.reasoningSummaryModel.label": "",
 	"settings.admin.interface.reasoningSummaryPrompt.description": "",
 	"settings.admin.interface.reasoningSummaryPrompt.label": "",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.description": "",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.label": "",
 	"settings.admin.interface.retainedMessages.description": "Ποσοστό των πρόσφατων μηνυμάτων που διατηρούνται αφού συνοψιστούν τα παλαιότερα μηνύματα.",
 	"settings.admin.interface.retainedMessages.label": "Διατηρούμενα μηνύματα",
 	"settings.admin.interface.retrievalQueryGeneration.description": "Αναδιατυπώνει τα αιτήματα των χρηστών για την ανάκτηση γνώσης.",

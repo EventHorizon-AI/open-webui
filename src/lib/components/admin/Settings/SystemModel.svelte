@@ -94,6 +94,9 @@
 		),
 		REASONING_SUMMARY_CHUNK_SIZE: $i18n.t(
 			'settings.admin.interface.reasoningSummaryChunkSize.label'
+		),
+		REASONING_SUMMARY_SKIP_BELOW_CHUNK: $i18n.t(
+			'settings.admin.interface.reasoningSummarySkipBelowChunk.label'
 		)
 	};
 
@@ -507,6 +510,19 @@
 							class="{inputClass} w-28!"
 							bind:value={systemModelConfig.REASONING_SUMMARY_CHUNK_SIZE}
 							placeholder="300"
+						/>
+					</AdminSettingRow>
+
+					<AdminSettingRow
+						label={$i18n.t('settings.admin.interface.reasoningSummarySkipBelowChunk.label')}
+						description={$i18n.t(
+							'settings.admin.interface.reasoningSummarySkipBelowChunk.description'
+						)}
+						let:labelId
+					>
+						<Switch
+							bind:state={systemModelConfig.REASONING_SUMMARY_SKIP_BELOW_CHUNK}
+							ariaLabelledbyId={labelId}
 						/>
 					</AdminSettingRow>
 

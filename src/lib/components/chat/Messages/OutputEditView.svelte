@@ -14,7 +14,7 @@
 	import { settings } from '$lib/stores';
 	import { autoResizeTextarea } from '$lib/utils';
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
-	import { isHiddenToolCall } from './structuredOutput';
+	import { isEmptyReasoningItem, isHiddenToolCall } from './structuredOutput';
 
 	const i18n = getContext('i18n');
 
@@ -115,10 +115,9 @@
 			if (t === 'message') {
 				result.push({ type: 'message', indices: [i], item });
 			} else if (t === 'reasoning') {
-				// "Show reasoning summary only" hides finished reasoning from the
-				// message, so it is left out of the visual editor too. It stays in
-				// `output` (and in the JSON editor): hiding must not drop data.
-				if (!hideReasoning) {
+				// Hidden like in the message (summary-only finished, empty);
+				// stays in `output`/JSON, so hiding must not drop data.
+				if (!hideReasoning && !isEmptyReasoningItem(item)) {
 					result.push({ type: 'reasoning', indices: [i], item });
 				}
 			} else if (t === 'function_call') {

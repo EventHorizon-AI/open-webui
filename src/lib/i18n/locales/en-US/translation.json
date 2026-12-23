@@ -4499,6 +4499,8 @@
 	"settings.admin.interface.reasoningSummaryModel.label": "Reasoning Summary Model",
 	"settings.admin.interface.reasoningSummaryPrompt.description": "Controls summarization style and output fields.",
 	"settings.admin.interface.reasoningSummaryPrompt.label": "Reasoning Summary Prompt",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.description": "Reasoning text that hasn't reached the chunk size will not be summarized.",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.label": "Skip reasoning text below chunk size",
 	"settings.admin.interface.retainedMessages.description": "Percentage of recent messages to keep after older messages are summarized.",
 	"settings.admin.interface.retainedMessages.label": "Retained Messages",
 	"settings.admin.interface.retrievalQueryGeneration.description": "Rewrite user requests for knowledge retrieval.",

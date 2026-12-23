@@ -246,6 +246,24 @@ function getMessageText(item: OutputItem): string {
 	return getTextFromParts(item.content ?? []);
 }
 
+const NON_WHITESPACE_RE = /\S/;
+
+/** Whether a reasoning item has no text (summary over content, like `getReasoningText`). */
+export function isEmptyReasoningItem(item: OutputItem): boolean {
+	const parts =
+		(Array.isArray(item.summary) && item.summary.length ? item.summary : item.content) ?? [];
+	for (const part of parts) {
+		const text = part?.text;
+		if (text === undefined || text === null) {
+			continue;
+		}
+		if (NON_WHITESPACE_RE.test(typeof text === 'string' ? text : String(text))) {
+			return false;
+		}
+	}
+	return true;
+}
+
 function getReasoningText(item: OutputItem): string {
 	// Summary parts are standalone blocks (like native reasoning summaries):
 	// joining them inserts the part-boundary blank line the renderer expects.
@@ -682,7 +700,8 @@ function anchorCompactionMarkers(output: OutputItem[]): OutputItem[] {
 
 export function buildOutputDisplayItems(
 	output: OutputItem[] = [],
-	forceInlineFiles = false
+	forceInlineFiles = false,
+	messageDone = false
 ): OutputDisplayItem[] {
 	output = anchorCompactionMarkers(output);
 
@@ -793,7 +812,16 @@ export function buildOutputDisplayItems(
 		}
 
 		if (item.type && GROUPABLE_OUTPUT_TYPES.has(item.type)) {
-			const token = buildDetailToken(item, index === output.length - 1, toolOutputByCallId);
+			const isLastItem = index === output.length - 1;
+			// Skip empty finished reasoning at build time; keep a streaming one for its preview.
+			if (
+				item.type === 'reasoning' &&
+				(messageDone || isDoneStatus(item.status) || item.duration !== undefined || !isLastItem) &&
+				isEmptyReasoningItem(item)
+			) {
+				return;
+			}
+			const token = buildDetailToken(item, isLastItem, toolOutputByCallId);
 			if (token) {
 				currentDetailTokens.push(token);
 			}

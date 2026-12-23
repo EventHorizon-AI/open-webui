@@ -10,14 +10,20 @@ export type MarkdownDisplayToken = {
 const isGroupableDetailToken = (token: any): boolean =>
 	token?.type === 'details' && GROUPABLE_DETAIL_TYPES.has(token?.attributes?.type ?? '');
 
+const NON_WHITESPACE_RE = /\S/;
+
 /**
  * Compiles a flat list of marked block tokens into the tokens the markdown
  * renderer actually draws, mirroring `buildOutputDisplayItems` in
  * structuredOutput.ts: consecutive groupable `<details>` blocks become one
- * `detail_group` token. Hidden tool calls are dropped entirely.
+ * `detail_group` token. Hidden tool calls and empty finished reasoning are
+ * dropped entirely.
  */
-export function buildMarkdownDisplayTokens(tokenList: any[] = []): MarkdownDisplayToken[] {
-	return buildMarkdownDisplayTokensStable(tokenList);
+export function buildMarkdownDisplayTokens(
+	tokenList: any[] = [],
+	messageDone = false
+): MarkdownDisplayToken[] {
+	return buildMarkdownDisplayTokensStable(tokenList, messageDone);
 }
 
 // The wrapper objects below are rebuilt only when their source
@@ -31,7 +37,10 @@ const plainWrapperCache = new WeakMap<object, { index: number; wrapper: Markdown
 const loneDetailCache = new WeakMap<object, { index: number; wrapper: MarkdownDisplayToken }>();
 const detailGroupCache = new WeakMap<object, { count: number; group: MarkdownDisplayToken }>();
 
-function buildMarkdownDisplayTokensStable(tokenList: any[] = []): MarkdownDisplayToken[] {
+function buildMarkdownDisplayTokensStable(
+	tokenList: any[] = [],
+	messageDone = false
+): MarkdownDisplayToken[] {
 	const displayTokens: MarkdownDisplayToken[] = [];
 	let detailGroup: any[] = [];
 	let detailGroupStartIndex = 0;
@@ -75,6 +84,14 @@ function buildMarkdownDisplayTokensStable(tokenList: any[] = []): MarkdownDispla
 			token?.attributes?.type === 'tool_calls' &&
 			token?.attributes?.hidden === 'true' &&
 			!['pending', 'queued', 'requires_approval'].includes(token?.attributes?.status ?? '')
+		) {
+			return;
+		}
+		if (
+			token?.type === 'details' &&
+			token?.attributes?.type === 'reasoning' &&
+			(messageDone || token?.attributes?.done === 'true') &&
+			!NON_WHITESPACE_RE.test(token?.text ?? '')
 		) {
 			return;
 		}

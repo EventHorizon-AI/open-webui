@@ -4499,6 +4499,8 @@
 	"settings.admin.interface.reasoningSummaryModel.label": "",
 	"settings.admin.interface.reasoningSummaryPrompt.description": "",
 	"settings.admin.interface.reasoningSummaryPrompt.label": "",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.description": "",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.label": "",
 	"settings.admin.interface.retainedMessages.description": "เปอร์เซ็นต์ของข้อความล่าสุดที่จะเก็บไว้หลังจากสรุปข้อความที่เก่ากว่าแล้ว",
 	"settings.admin.interface.retainedMessages.label": "ข้อความที่เก็บไว้",
 	"settings.admin.interface.retrievalQueryGeneration.description": "เขียนคำขอของผู้ใช้ขึ้นใหม่สำหรับการดึงข้อมูลจากฐานความรู้",

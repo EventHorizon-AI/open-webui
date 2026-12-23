@@ -2,12 +2,12 @@
 Reasoning summarization task helpers.
 
 Streamed raw chain-of-thought is cut into sizable chunks (English words /
-CJK characters as units, double-newline-preferred boundaries with a hard cap)
+CJK characters as units, double-newline-preferred boundaries)
 and summarized on the task model so the user sees compact, titled summaries
 instead of the raw wall of text.
 
 Core flow is ported from the Reasoning Summarizer pipe (by EntropyYue):
-unit counting, chunk cutting with a hard cap, and the raw-chunk fallback when
+unit counting, chunk cutting, and the raw-chunk fallback when
 the task model is unavailable. Like the other tasks, the output format is a
 plain JSON object requested in the prompt and parsed best-effort.
 
@@ -111,12 +111,12 @@ def extract_json(text: str) -> dict[str, Any] | None:
     return obj if isinstance(obj, dict) else None
 
 
-def cut_chunk(buffer: str, chunk_size: int, hard_max_units: int, force: bool) -> tuple[str, str] | None:
+def cut_chunk(buffer: str, chunk_size: int, force: bool) -> tuple[str, str] | None:
     """Cut the first ready chunk off ``buffer``; return ``(chunk, remainder)``.
 
     ``force`` flushes the whole buffer (the tail). Otherwise a chunk is cut at
     the configured size, preferring a double-newline boundary and falling back
-    to a hard cap at ``hard_max_units``.
+    to cutting exactly at ``chunk_size``.
     """
     if not buffer:
         return None
@@ -131,13 +131,10 @@ def cut_chunk(buffer: str, chunk_size: int, hard_max_units: int, force: bool) ->
         end = sep + 2
         return buffer[:end], buffer[end:]
 
-    if count_units(buffer) >= hard_max_units:
-        hard = prefix_cut_index(buffer, hard_max_units)
-        ws = buffer.rfind(' ', 0, hard)
-        if ws <= 0:
-            ws = hard
-        return buffer[:ws], buffer[ws:].lstrip()
-    return None
+    ws = buffer.rfind(' ', 0, cut)
+    if ws <= 0:
+        ws = cut
+    return buffer[:ws], buffer[ws:].lstrip()
 
 
 # ---------------------------------------------------------------------------
@@ -307,6 +304,11 @@ def format_summary_body(result: dict | None, chunk_text: str) -> str:
     else:
         text = chunk_text
     return text or ''
+
+
+def is_below_chunk_size(text: str, chunk_size: int, skip_below_chunk: bool) -> bool:
+    """Whether ``text`` is a below-chunk tail to leave unsummarized."""
+    return bool(skip_below_chunk) and count_units(text) < chunk_size
 
 
 def chunk_summary_result(chunk_text: str, result: dict | None) -> tuple[str, str, bool]:

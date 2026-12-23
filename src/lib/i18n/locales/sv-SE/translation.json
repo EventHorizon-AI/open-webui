@@ -4499,6 +4499,8 @@
 	"settings.admin.interface.reasoningSummaryModel.label": "",
 	"settings.admin.interface.reasoningSummaryPrompt.description": "",
 	"settings.admin.interface.reasoningSummaryPrompt.label": "",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.description": "",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.label": "",
 	"settings.admin.interface.retainedMessages.description": "Procentandel av de senaste meddelandena som bevaras efter att äldre meddelanden har sammanfattats.",
 	"settings.admin.interface.retainedMessages.label": "Bevarade meddelanden",
 	"settings.admin.interface.retrievalQueryGeneration.description": "Skriv om användarens förfrågningar för hämtning från kunskapsbaser.",

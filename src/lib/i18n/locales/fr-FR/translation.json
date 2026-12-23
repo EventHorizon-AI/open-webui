@@ -4540,6 +4540,8 @@
 	"settings.admin.interface.reasoningSummaryModel.label": "",
 	"settings.admin.interface.reasoningSummaryPrompt.description": "",
 	"settings.admin.interface.reasoningSummaryPrompt.label": "",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.description": "",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.label": "",
 	"settings.admin.interface.retainedMessages.description": "Messages conservés après compaction.",
 	"settings.admin.interface.retainedMessages.label": "Messages conservés",
 	"settings.admin.interface.retrievalQueryGeneration.description": "Activer la génération de requêtes de récupération.",

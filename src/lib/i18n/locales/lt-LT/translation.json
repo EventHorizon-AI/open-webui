@@ -4581,6 +4581,8 @@
 	"settings.admin.interface.reasoningSummaryModel.label": "",
 	"settings.admin.interface.reasoningSummaryPrompt.description": "",
 	"settings.admin.interface.reasoningSummaryPrompt.label": "",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.description": "",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.label": "",
 	"settings.admin.interface.retainedMessages.description": "Naujausių žinučių dalis procentais, išlaikoma apibendrinus senesnes žinutes.",
 	"settings.admin.interface.retainedMessages.label": "Išlaikomos žinutės",
 	"settings.admin.interface.retrievalQueryGeneration.description": "Perrašo naudotojų užklausas žinioms išgauti.",

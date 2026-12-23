@@ -4499,6 +4499,8 @@
 	"settings.admin.interface.reasoningSummaryModel.label": "",
 	"settings.admin.interface.reasoningSummaryPrompt.description": "",
 	"settings.admin.interface.reasoningSummaryPrompt.label": "",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.description": "",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.label": "",
 	"settings.admin.interface.retainedMessages.description": "이전 메시지를 요약한 후 유지할 최근 메시지의 비율입니다.",
 	"settings.admin.interface.retainedMessages.label": "유지할 메시지",
 	"settings.admin.interface.retrievalQueryGeneration.description": "지식 검색에 적합하도록 사용자 요청을 다시 작성합니다.",

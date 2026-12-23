@@ -4499,6 +4499,8 @@
 	"settings.admin.interface.reasoningSummaryModel.label": "",
 	"settings.admin.interface.reasoningSummaryPrompt.description": "",
 	"settings.admin.interface.reasoningSummaryPrompt.label": "",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.description": "",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.label": "",
 	"settings.admin.interface.retainedMessages.description": "Eski mesajlar özetlendikten sonra saklanacak son mesajların yüzdesi.",
 	"settings.admin.interface.retainedMessages.label": "Saklanan Mesajlar",
 	"settings.admin.interface.retrievalQueryGeneration.description": "Bilgi getirme için kullanıcı isteklerini yeniden yaz.",

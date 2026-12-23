@@ -125,17 +125,18 @@
 		compactPreview ? 'text-xs' : 'text-[0.90625rem]'
 	} text-base-400 dark:text-base-500 hover:text-base-500 dark:hover:text-base-400 transition`;
 
-	$: rawDisplayTokens = buildMarkdownDisplayTokens(tokens);
+	$: rawDisplayTokens = buildMarkdownDisplayTokens(tokens, done);
 
-	// "Show reasoning summary only" keeps reasoning out of detail groups
-	// entirely: no reasoning entry and no preview inside the group. A group left
-	// with nothing renders empty and is skipped by the template; one left with a
-	// single entry is flattened.
+	// "Summary only" keeps reasoning out of detail groups. Empty finished
+	// reasoning is dropped by the builder, so this only maps under "summary only".
 	const withoutReasoningTokens = (displayToken: any): any => {
 		if (displayToken?.type === 'detail_group') {
 			const items = (displayToken.items ?? []).filter(
 				(detailToken: any) => detailToken?.attributes?.type !== 'reasoning'
 			);
+			if (items.length === (displayToken.items ?? []).length) {
+				return displayToken;
+			}
 			// A group reduced to a single detail (e.g. one tool call made between
 			// two reasoning blocks) renders flat, the way a lone detail would,
 			// instead of wrapping one entry in a group.

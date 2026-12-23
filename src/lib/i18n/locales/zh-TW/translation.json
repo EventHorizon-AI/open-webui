@@ -4499,6 +4499,8 @@
 	"settings.admin.interface.reasoningSummaryModel.label": "",
 	"settings.admin.interface.reasoningSummaryPrompt.description": "",
 	"settings.admin.interface.reasoningSummaryPrompt.label": "",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.description": "",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.label": "",
 	"settings.admin.interface.retainedMessages.description": "在較早的訊息被摘要後所保留的近期訊息百分比。",
 	"settings.admin.interface.retainedMessages.label": "保留的訊息",
 	"settings.admin.interface.retrievalQueryGeneration.description": "重寫使用者請求以用於知識庫檢索。",

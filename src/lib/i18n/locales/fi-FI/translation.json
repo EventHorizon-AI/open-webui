@@ -4499,6 +4499,8 @@
 	"settings.admin.interface.reasoningSummaryModel.label": "",
 	"settings.admin.interface.reasoningSummaryPrompt.description": "",
 	"settings.admin.interface.reasoningSummaryPrompt.label": "",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.description": "",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.label": "",
 	"settings.admin.interface.retainedMessages.description": "Viimeisimpien viestien prosenttiosuus, jotka säilytetään vanhempien viestien yhteenvedon jälkeen.",
 	"settings.admin.interface.retainedMessages.label": "Säilytetyt viestit",
 	"settings.admin.interface.retrievalQueryGeneration.description": "Kirjoita käyttäjäpyynnöt uudelleen tiedonhakua varten.",

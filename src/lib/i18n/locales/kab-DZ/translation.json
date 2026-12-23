@@ -4499,6 +4499,8 @@
 	"settings.admin.interface.reasoningSummaryModel.label": "",
 	"settings.admin.interface.reasoningSummaryPrompt.description": "",
 	"settings.admin.interface.reasoningSummaryPrompt.label": "",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.description": "",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.label": "",
 	"settings.admin.interface.retainedMessages.description": "Afmiḍi n yiznan ineggura ara d-yeqqimen deffir usegzel n yiznan iqburen.",
 	"settings.admin.interface.retainedMessages.label": "Iznan i d-yeqqimen",
 	"settings.admin.interface.retrievalQueryGeneration.description": "Ales tira n yisuturen n useqdac i unadi n tmussni.",

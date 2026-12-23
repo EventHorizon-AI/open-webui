@@ -4499,6 +4499,8 @@
 	"settings.admin.interface.reasoningSummaryModel.label": "",
 	"settings.admin.interface.reasoningSummaryPrompt.description": "",
 	"settings.admin.interface.reasoningSummaryPrompt.label": "",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.description": "",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.label": "",
 	"settings.admin.interface.retainedMessages.description": "Mezu zaharrak laburtu ondoren gordeko diren azken mezuen ehunekoa.",
 	"settings.admin.interface.retainedMessages.label": "Gordetako mezuak",
 	"settings.admin.interface.retrievalQueryGeneration.description": "Berridatzi erabiltzaileen eskaerak ezagutza berreskuratzeko.",

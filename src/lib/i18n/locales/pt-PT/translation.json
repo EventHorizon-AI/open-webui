@@ -4540,6 +4540,8 @@
 	"settings.admin.interface.reasoningSummaryModel.label": "",
 	"settings.admin.interface.reasoningSummaryPrompt.description": "",
 	"settings.admin.interface.reasoningSummaryPrompt.label": "",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.description": "",
+	"settings.admin.interface.reasoningSummarySkipBelowChunk.label": "",
 	"settings.admin.interface.retainedMessages.description": "Percentagem de mensagens recentes a manter depois de as mensagens mais antigas serem resumidas.",
 	"settings.admin.interface.retainedMessages.label": "Mensagens Retidas",
 	"settings.admin.interface.retrievalQueryGeneration.description": "Reescrever os pedidos do utilizador para a recuperação de conhecimento.",

@@ -179,6 +179,7 @@ from open_webui.utils.reasoning_summarizer import (
     await_chunk_task,
     chunk_summary_result,
     cut_chunk,
+    is_below_chunk_size,
     summarize_reasoning,
 )
 from open_webui.utils.router_models import resolve_router_model
@@ -4752,17 +4753,18 @@ async def non_streaming_chat_response_handler(response, ctx):
                                     reasoning_chunk_size = (
                                         await Config.get('system_model.reasoning_summary.chunk_size') or 300
                                     )
-                                    reasoning_hard_max_units = (
-                                        await Config.get('system_model.reasoning_summary.hard_max_units') or 1200
+                                    reasoning_skip_below_chunk = bool(
+                                        await Config.get('system_model.reasoning_summary.skip_below_chunk')
                                     )
 
                                     buffer = reasoning_content
-                                    while (
-                                        pair := cut_chunk(buffer, reasoning_chunk_size, reasoning_hard_max_units, False)
-                                    ) is not None:
+                                    while (pair := cut_chunk(buffer, reasoning_chunk_size, False)) is not None:
                                         chunk, buffer = pair
                                         reasoning_chunks.append(await summarize_chunk(chunk))
-                                    if buffer:
+                                    # Skip a below-chunk tail when enabled; leave summaries untouched.
+                                    if buffer and not is_below_chunk_size(
+                                        buffer, reasoning_chunk_size, reasoning_skip_below_chunk
+                                    ):
                                         reasoning_chunks.append(await summarize_chunk(buffer))
 
                         response_output = []
@@ -5511,8 +5513,8 @@ async def streaming_chat_response_handler(response, ctx):
                             reasoning_template = DEFAULT_REASONING_SUMMARY_PROMPT_TEMPLATE
 
                         reasoning_chunk_size = await Config.get('system_model.reasoning_summary.chunk_size') or 300
-                        reasoning_hard_max_units = (
-                            await Config.get('system_model.reasoning_summary.hard_max_units') or 1200
+                        reasoning_skip_below_chunk = bool(
+                            await Config.get('system_model.reasoning_summary.skip_below_chunk')
                         )
                         reasoning_summary_enabled = True
 
@@ -5563,7 +5565,6 @@ async def streaming_chat_response_handler(response, ctx):
                         pair := cut_chunk(
                             reasoning_buffer,
                             reasoning_chunk_size,
-                            reasoning_hard_max_units,
                             False,
                         )
                     ) is not None:
@@ -5574,10 +5575,18 @@ async def streaming_chat_response_handler(response, ctx):
                     """Submit the remaining buffer as one chunk (the tail)."""
                     nonlocal reasoning_buffer
 
+                    if reasoning_buffer and is_below_chunk_size(
+                        reasoning_buffer,
+                        reasoning_chunk_size,
+                        reasoning_skip_below_chunk,
+                    ):
+                        # Skip a below-chunk tail when enabled; leave the empty placeholder summary untouched.
+                        reasoning_buffer = ''
+                        return
+
                     pair = cut_chunk(
                         reasoning_buffer,
                         reasoning_chunk_size,
-                        reasoning_hard_max_units,
                         True,
                     )
                     if pair:
