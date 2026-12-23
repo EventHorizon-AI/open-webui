@@ -108,17 +108,23 @@ def context_update_output(sections: list[str], content_by_section: dict[str, str
 
 
 def memory_update_items(recalled: list[dict] | None) -> dict[str, str]:
-    """Keyed <memory> elements for a recall run; empty when nothing was recalled."""
+    """Keyed <memory> elements for a recall run; empty when nothing was recalled.
+
+    A memory's path rides on the element as a ``path`` attribute; the body is
+    the bare label, without the legacy ``path: content`` prefix.
+    """
     if not recalled:
         return {}
     items = {}
     for item in recalled:
         label = html.escape(str(item.get('label') or ''), quote=False)
+        path = item.get('path')
+        path_attr = f' path="{html.escape(str(path), quote=True)}"' if path else ''
         # Recall hits normally carry their memory id; label hashes stand in for
         # the rare vector stores that do not return ids.
         key = str(item.get('id') or hashlib.sha1(label.encode()).hexdigest()[:16])
         memory_type = html.escape(str(item.get('type') or 'context'), quote=True)
-        items[key] = f'<memory id="{key}" type="{memory_type}">{label}</memory>'
+        items[key] = f'<memory id="{key}" type="{memory_type}"{path_attr}>{label}</memory>'
     return items
 
 

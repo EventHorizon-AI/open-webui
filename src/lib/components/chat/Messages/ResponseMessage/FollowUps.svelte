@@ -20,7 +20,7 @@
 				on:click={() => onClick(followUp)}
 				aria-label={$i18n.t('Follow up: {{question}}', { question: followUp })}
 			>
-				<ArrowTurnDownRight className="size-3.5" />
+				<ArrowTurnDownRight className="size-3.5 shrink-0" />
 
 				<div class="line-clamp-1">
 					{followUp}

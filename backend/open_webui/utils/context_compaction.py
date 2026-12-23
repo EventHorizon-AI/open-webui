@@ -19,6 +19,7 @@ from open_webui.utils.misc import (
     get_last_user_message,
     get_message_list,
     get_system_message,
+    get_system_prompt_from_message,
     is_empty_reply,
 )
 from open_webui.utils.task import (
@@ -85,7 +86,7 @@ async def split_messages(messages: list[dict], metadata: dict, system_prompt: st
     # Take the summary from the checkpoint (or from the current system block)
     # instead of metadata.
     summary = checkpoint_summary or existing_conversation_summary(system_messages)
-    system_prompt = system_prompt or (get_content_from_message(system_messages[0]) if system_messages else '')
+    system_prompt = system_prompt or (get_system_prompt_from_message(system_messages[0]) if system_messages else '')
     token_threshold = _resolve_token_threshold(config['token_threshold'], config['token_cap'], metadata)
     # Compaction starts early: at COMPACTION_TRIGGER_RATIO of the configured
     # threshold, so the context is summarized before it fully overflows.
@@ -366,7 +367,7 @@ def estimate_context_breakdown(form_data: dict, summary: str | None, model_syste
     model_system is the model's own system prompt, which provider routes add after this runs.
     """
     system_message = get_system_message(form_data.get('messages', []))
-    system_tokens = _estimate_tokens(get_content_from_message(system_message) or '') if system_message else 0
+    system_tokens = _estimate_tokens(get_system_prompt_from_message(system_message)) if system_message else 0
     # The summary rides in the system message as its last block.
     summary_tokens = _estimate_tokens(f'[CONVERSATION SUMMARY]\n{summary}') if summary else 0
     return {
@@ -629,6 +630,7 @@ async def _generate_summary(
         raise ValueError('No available model for context compaction')
 
     summary_prompt_template = summary_prompt_template.strip() or DEFAULT_CONTEXT_COMPACTION_PROMPT
+    summary_prompt_template = await prompt_template(summary_prompt_template, user)
     boundary_prefix = _message_prefix(messages[0])
     has_unique_prefix = (
         boundary_prefix and sum(_message_prefix(message) == boundary_prefix for message in [*compacted, *messages]) == 1
@@ -653,8 +655,7 @@ async def _generate_summary(
         prompt = replace_messages_variable(prompt, all_messages)
         prompt = replace_messages_variable(prompt, compacted, 'COMPACTED_MESSAGES')
         prompt = replace_messages_variable(prompt, messages, 'RECENT_MESSAGES')
-        prompt = prompt_variables_template(prompt, {'{{PREVIOUS_SUMMARY}}': summary or ''})
-        return await prompt_template(prompt, user)
+        return prompt_variables_template(prompt, {'{{PREVIOUS_SUMMARY}}': summary or ''})
 
     metadata = {
         **(request.state.metadata if hasattr(request.state, 'metadata') else {}),
@@ -768,7 +769,7 @@ def _estimate_messages_tokens(messages: list[dict]) -> int:
             for item in content:
                 if not isinstance(item, dict):
                     total += _estimate_tokens(item)
-                elif item.get('type') in {'image', 'image_url'}:
+                elif item.get('type') in {'image', 'image_url', 'input_audio', 'video_url'}:
                     total += 1000
                 else:
                     total += _estimate_tokens(item.get('text') or item.get('content') or item)

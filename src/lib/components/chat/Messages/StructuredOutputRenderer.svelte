@@ -1,7 +1,9 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { commentSurface, contentHash } from '$lib/components/comments/anchors';
 	import { getContext, onDestroy } from 'svelte';
 	import Collapsible from '$lib/components/common/Collapsible.svelte';
+	import FileItem from '$lib/components/common/FileItem.svelte';
 	import Image from '$lib/components/common/Image.svelte';
 	import ReasoningDisplay from '$lib/components/common/ReasoningDisplay.svelte';
 	import ToolCallDisplay from '$lib/components/common/ToolCallDisplay.svelte';
@@ -44,6 +46,7 @@
 	export let formatMessageContent: (content: string) => string = (content) => content;
 	export let onSave: any = () => {};
 	export let onSourceClick: any = () => {};
+	export let onOpenPath: ((path: string) => void) | null = null;
 	export let onTaskClick: any = () => {};
 	export let onUpdate: any = () => {};
 	export let onPreview: any = () => {};
@@ -57,10 +60,8 @@
 		items ?? ($settings?.collapseIntermediateSteps ? foldOutputSteps(buildItems) : buildItems);
 
 	// "Show reasoning summary only" hides finished reasoning and previews
-	// streaming reasoning; "show reasoning after completion" keeps it instead.
+	// streaming reasoning.
 	$: reasoningPreviewOnly = $settings?.reasoningPreviewOnly ?? false;
-	$: showAfterCompletion =
-		reasoningPreviewOnly && ($settings?.keepReasoningAfterCompletion ?? false);
 
 	const i18n = getContext<typeof import('$lib/i18n').default>('i18n');
 	const getDetailTitle = (detailToken: OutputDetailToken): any => detailToken.summary;
@@ -76,7 +77,7 @@
 		resolvingCallId = callId;
 		try {
 			const res = await resolveChatMessageToolCall(
-				localStorage.token,
+				getAccessToken(),
 				chatId,
 				messageId,
 				callId,
@@ -128,7 +129,7 @@
 				>{detailToken.summary || $i18n.t('Thinking...')}</span
 			>
 		</div>
-	{:else if reasoningPreviewOnly && !showAfterCompletion}
+	{:else if reasoningPreviewOnly}
 		<!-- Finished reasoning is hidden by "summary only". -->
 	{:else}
 		<ReasoningDisplay
@@ -172,6 +173,7 @@
 					{chatId}
 					{messageId}
 					content={formatMessageContent(displayItem.text)}
+					{onOpenPath}
 					{model}
 					{save}
 					{preview}
@@ -269,7 +271,7 @@
 										{chatId}
 										{messageId}
 										content={detailToken.text}
-										{done}
+										done={done || detailToken.attributes?.done === 'true'}
 										{allowEmbeds}
 										{save}
 										{preview}
@@ -298,6 +300,16 @@
 		{#if displayItem.item?.displayed || ($settings?.machineFileDisplay ?? $settings?.terminalFileDisplay) === 'inline'}
 			<ToolOutputFile item={displayItem.item} {chatId} modelId={model?.id ?? null} />
 		{/if}
+	{:else if displayItem.type === 'resource'}
+		<div class="my-1.5 max-w-full">
+			<FileItem
+				item={displayItem.item}
+				name={displayItem.item.name}
+				type={displayItem.item.type}
+				size={0}
+				small={true}
+			/>
+		</div>
 	{:else if displayItem.type === 'steps'}
 		<Collapsible
 			title={stepsTitle}
@@ -326,6 +338,7 @@
 					{allowToolApproval}
 					{sourceIds}
 					{formatMessageContent}
+					{onOpenPath}
 					{onSave}
 					{onSourceClick}
 					{onTaskClick}
@@ -357,7 +370,7 @@
 				resolving={resolvingCallId === detailToken.attributes?.id}
 				onResolve={(approved) => resolveToolCall(detailToken.attributes?.id ?? '', approved)}
 				open={$settings?.expandDetails ?? false}
-				className="w-full space-y-2"
+				className="w-full"
 				buttonClassName={detailButtonClassName}
 			/>
 		{:else if detailToken.attributes?.type === 'reasoning'}
@@ -368,17 +381,17 @@
 				open={$settings?.expandDetails ?? false}
 				attributes={getDetailAttributes(detailToken)}
 				messageDone={done}
-				className="w-full space-y-2"
+				className="w-full"
 				buttonClassName={detailButtonClassName}
 			>
-				<div class="mb-1.5" slot="content">
+				<div class="mt-2 mb-1.5" slot="content">
 					<div class="markdown-prose">
 						<Markdown
 							id={`${id}-${displayItem.id}-detail`}
 							{chatId}
 							{messageId}
 							content={detailToken.text}
-							{done}
+							done={done || detailToken.attributes?.done === 'true'}
 							{allowEmbeds}
 							{save}
 							{preview}
@@ -396,7 +409,7 @@
 				disabled={true}
 				attributes={getDetailAttributes(detailToken)}
 				messageDone={done}
-				className="w-full space-y-2"
+				className="w-full"
 				buttonClassName={detailButtonClassName}
 			/>
 		{/if}

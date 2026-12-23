@@ -82,40 +82,16 @@ Quality bar:
   reusable outputs in `templates/`, and binary or visual assets in `assets/`."""
 
 
-def _build_skill_create_prompt(user_request: str, *, terminal: bool = False) -> str:
+def _build_skill_create_prompt(user_request: str) -> str:
     req = (user_request or '').strip()
     if not req:
         req = (
             'the workflow we just went through in this conversation - review the '
             'steps taken and distill them into a reusable skill'
         )
-
-    if terminal:
-        intro = (
-            '[/skills:create] The user wants you to create a reusable Open WebUI skill '
-            'for the selected Open Terminal and save it.\n\n'
-        )
-        save_step = (
-            '4. Save with the selected terminal tools under the terminal root cwd: '
-            '<terminal-root-cwd>/.agents/skills/<skill-name>/SKILL.md. Do not save '
-            'under a browsed subfolder or transient shell pwd. If the terminal root '
-            'is unavailable, use `pwd` as the fallback. If the skill needs '
-            'supporting files, add them under scripts/, references/, templates/, '
-            'or assets/.\n\n'
-        )
-    else:
-        intro = (
-            '[/skills:create] The user wants you to create a reusable Open WebUI skill '
-            'in the workspace and save it with create_skill. No terminal is required.\n\n'
-        )
-        save_step = (
-            '4. Save using create_skill with the complete SKILL.md content and any supporting '
-            'UTF-8 files. Use update_skill_files with file operations to revise an existing '
-            'writable skill. These workspace files do not execute scripts.\n\n'
-        )
-
     return (
-        f'{intro}'
+        '[/skills:create] The user wants you to create a reusable Open WebUI skill '
+        'in the workspace and save it with create_skill. No terminal is required.\n\n'
         f'THE REQUEST:\n{req}\n\n'
         'The request is open-ended and may mix SOURCES to gather (directories, '
         'file paths, URLs, what we just did, pasted notes) and REQUIREMENTS that '
@@ -132,7 +108,9 @@ def _build_skill_create_prompt(user_request: str, *, terminal: bool = False) -> 
         '2. Apply every requirement, focus, and constraint in the request to what '
         'the skill covers and emphasizes.\n'
         '3. Author one SKILL.md using the standards below.\n'
-        f'{save_step}'
+        '4. Save using create_skill with the complete SKILL.md content and any supporting '
+        'UTF-8 files. Use update_skill_files with file operations to revise an existing '
+        'writable skill. These workspace files do not execute scripts.\n\n'
         f'{OPEN_WEBUI_SKILL_AUTHORING_STANDARDS}\n\n'
         'When done, tell the user the skill name, location, and one-line summary.'
     )
@@ -172,7 +150,6 @@ def apply_skills_create_prompt(
     *,
     allowed: bool,
     denial_reason: str = 'empty_chat',
-    terminal: bool = False,
 ) -> bool:
     for message in reversed(messages):
         if message.get('role') != 'user':
@@ -182,7 +159,7 @@ def apply_skills_create_prompt(
         if not match:
             return False
         set_last_user_message_content(
-            _build_skill_create_prompt(match.group(1) or '', terminal=terminal)
+            _build_skill_create_prompt(match.group(1) or '')
             if allowed
             else _build_skill_create_gate_prompt(denial_reason),
             messages,
