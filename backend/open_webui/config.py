@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import logging
 import os
+import re
 import shutil
 import socket
 from concurrent.futures import ThreadPoolExecutor
@@ -38,6 +39,7 @@ from open_webui.env import (
 )
 from open_webui.models.config import Config
 from open_webui.utils.json_codec import JSONCodec
+from open_webui.utils.misc import parse_duration
 
 
 async def seed_registered_defaults():
@@ -1912,6 +1914,20 @@ USER_PERMISSIONS_NOTES_ALLOW_PUBLIC_SHARING = (
     os.getenv('USER_PERMISSIONS_NOTES_ALLOW_PUBLIC_SHARING', 'False').lower() == 'true'
 )
 
+USER_PERMISSIONS_CANVAS_ALLOW_SHARING = os.getenv('USER_PERMISSIONS_CANVAS_ALLOW_SHARING', 'False').lower() == 'true'
+
+USER_PERMISSIONS_CANVAS_ALLOW_PUBLIC_SHARING = (
+    os.getenv('USER_PERMISSIONS_CANVAS_ALLOW_PUBLIC_SHARING', 'False').lower() == 'true'
+)
+
+USER_PERMISSIONS_ARTIFACTS_ALLOW_SHARING = (
+    os.getenv('USER_PERMISSIONS_ARTIFACTS_ALLOW_SHARING', 'False').lower() == 'true'
+)
+
+USER_PERMISSIONS_ARTIFACTS_ALLOW_PUBLIC_SHARING = (
+    os.getenv('USER_PERMISSIONS_ARTIFACTS_ALLOW_PUBLIC_SHARING', 'False').lower() == 'true'
+)
+
 USER_PERMISSIONS_FOLDERS_ALLOW_SHARING = os.getenv('USER_PERMISSIONS_FOLDERS_ALLOW_SHARING', 'False').lower() == 'true'
 
 USER_PERMISSIONS_AUTOMATIONS_ALLOW_SHARING = (
@@ -2010,6 +2026,10 @@ USER_PERMISSIONS_FEATURES_FOLDERS = os.getenv('USER_PERMISSIONS_FEATURES_FOLDERS
 
 USER_PERMISSIONS_FEATURES_NOTES = os.getenv('USER_PERMISSIONS_FEATURES_NOTES', 'True').lower() == 'true'
 
+USER_PERMISSIONS_FEATURES_CANVAS = os.getenv('USER_PERMISSIONS_FEATURES_CANVAS', 'True').lower() == 'true'
+
+USER_PERMISSIONS_FEATURES_ARTIFACTS = os.getenv('USER_PERMISSIONS_FEATURES_ARTIFACTS', 'True').lower() == 'true'
+
 USER_PERMISSIONS_FEATURES_CHANNELS = os.getenv('USER_PERMISSIONS_FEATURES_CHANNELS', 'True').lower() == 'true'
 
 USER_PERMISSIONS_FEATURES_TEAMS = os.getenv('USER_PERMISSIONS_FEATURES_TEAMS', 'False').lower() == 'true'
@@ -2031,6 +2051,8 @@ USER_PERMISSIONS_FEATURES_CALENDAR = os.getenv('USER_PERMISSIONS_FEATURES_CALEND
 USER_PERMISSIONS_FEATURES_USER_WEBHOOKS = (
     os.getenv('USER_PERMISSIONS_FEATURES_USER_WEBHOOKS', 'False').lower() == 'true'
 )
+
+USER_PERMISSIONS_FEATURES_TETHER = os.getenv('USER_PERMISSIONS_FEATURES_TETHER', 'True').lower() == 'true'
 
 
 USER_PERMISSIONS_SETTINGS_INTERFACE = os.getenv('USER_PERMISSIONS_SETTINGS_INTERFACE', 'True').lower() == 'true'
@@ -2066,6 +2088,10 @@ DEFAULT_USER_PERMISSIONS = {
         'public_skills': USER_PERMISSIONS_WORKSPACE_SKILLS_ALLOW_PUBLIC_SHARING,
         'notes': USER_PERMISSIONS_NOTES_ALLOW_SHARING,
         'public_notes': USER_PERMISSIONS_NOTES_ALLOW_PUBLIC_SHARING,
+        'canvas': USER_PERMISSIONS_CANVAS_ALLOW_SHARING,
+        'public_canvas': USER_PERMISSIONS_CANVAS_ALLOW_PUBLIC_SHARING,
+        'artifacts': USER_PERMISSIONS_ARTIFACTS_ALLOW_SHARING,
+        'public_artifacts': USER_PERMISSIONS_ARTIFACTS_ALLOW_PUBLIC_SHARING,
         'folders': USER_PERMISSIONS_FOLDERS_ALLOW_SHARING,
         'automations': USER_PERMISSIONS_AUTOMATIONS_ALLOW_SHARING,
         'public_chats': USER_PERMISSIONS_CHAT_ALLOW_PUBLIC_SHARING,
@@ -2105,6 +2131,8 @@ DEFAULT_USER_PERMISSIONS = {
         # General features
         'api_keys': USER_PERMISSIONS_FEATURES_API_KEYS,
         'notes': USER_PERMISSIONS_FEATURES_NOTES,
+        'canvas': USER_PERMISSIONS_FEATURES_CANVAS,
+        'artifacts': USER_PERMISSIONS_FEATURES_ARTIFACTS,
         'folders': USER_PERMISSIONS_FEATURES_FOLDERS,
         'channels': USER_PERMISSIONS_FEATURES_CHANNELS,
         'teams': USER_PERMISSIONS_FEATURES_TEAMS,
@@ -2119,6 +2147,7 @@ DEFAULT_USER_PERMISSIONS = {
         'automations': USER_PERMISSIONS_FEATURES_AUTOMATIONS,
         'calendar': USER_PERMISSIONS_FEATURES_CALENDAR,
         'webhooks': USER_PERMISSIONS_FEATURES_USER_WEBHOOKS,
+        'tether': USER_PERMISSIONS_FEATURES_TETHER,
     },
     'settings': {
         'interface': USER_PERMISSIONS_SETTINGS_INTERFACE,
@@ -2163,6 +2192,10 @@ ENABLE_TEAMS = os.getenv('ENABLE_TEAMS', 'False').lower() == 'true'
 
 ENABLE_TASKS = os.getenv('ENABLE_TASKS', 'False').lower() == 'true'
 
+ENABLE_CANVAS = os.getenv('ENABLE_CANVAS', 'True').lower() == 'true'
+
+ENABLE_ARTIFACTS = os.getenv('ENABLE_ARTIFACTS', 'True').lower() == 'true'
+
 ENABLE_ENCRYPTED_CHANNELS = os.getenv('ENABLE_ENCRYPTED_CHANNELS', 'False').lower() == 'true'
 
 ENABLE_APPS = os.getenv('ENABLE_APPS', 'False').lower() == 'true'
@@ -2176,6 +2209,8 @@ ENABLE_CALENDAR_CALDAV = os.getenv('ENABLE_CALENDAR_CALDAV', 'True').lower() == 
 
 ENABLE_AUTOMATIONS = os.getenv('ENABLE_AUTOMATIONS', 'True').lower() == 'true'
 ENABLE_AUTOMATION_WEBHOOKS = os.getenv('ENABLE_AUTOMATION_WEBHOOKS', 'True').lower() == 'true'
+
+ENABLE_TETHER = os.getenv('ENABLE_TETHER', 'True').lower() == 'true'
 
 ENABLE_SUBAGENTS = os.getenv('ENABLE_SUBAGENTS', 'False').lower() == 'true'
 # Leave empty for unlimited.
@@ -2287,7 +2322,14 @@ CORS_ALLOW_ORIGIN = os.getenv('CORS_ALLOW_ORIGIN', '*').split(';')
 CORS_ALLOW_CUSTOM_SCHEME = os.getenv('CORS_ALLOW_CUSTOM_SCHEME', '').split(';')
 
 if CORS_ALLOW_ORIGIN == ['*']:
-    log.warning("\n\nWARNING: CORS_ALLOW_ORIGIN IS SET TO '*' - NOT RECOMMENDED FOR PRODUCTION DEPLOYMENTS.\n")
+    log.warning(
+        "\n\nSECURITY WARNING: CORS_ALLOW_ORIGIN IS '*'. OTHER SITES CAN READ YOUR USERS' PRIVATE DATA.\n"
+        '    Any page on a sibling subdomain, or on another port of this host, can silently read\n'
+        "    a signed-in user's chats and other data, just by being open in their browser.\n"
+        "    With WEBUI_AUTH_COOKIE_SAME_SITE='none', ANY website may be able to.\n"
+        '    DO NOT RUN THIS IN PRODUCTION. Set it to the exact URL people use to open Open WebUI:\n'
+        "    CORS_ALLOW_ORIGIN='https://chat.example.com'\n"
+    )
 else:
     # You have to pick between a single wildcard or a list of origins.
     # Doing both will result in CORS errors in the browser.
@@ -2708,14 +2750,49 @@ ENABLE_API_KEYS_ENDPOINT_RESTRICTIONS = (
 
 API_KEYS_ALLOWED_ENDPOINTS = os.getenv('API_KEYS_ALLOWED_ENDPOINTS', os.getenv('API_KEY_ALLOWED_ENDPOINTS', ''))
 
-JWT_EXPIRES_IN = os.getenv('JWT_EXPIRES_IN', '4w')
-SESSION_EXPIRES_IN = os.getenv('SESSION_EXPIRES_IN', '90d')
+ENABLE_REAUTHENTICATION_KEY = 'auth.enable_reauthentication'
+ENABLE_REAUTHENTICATION = os.getenv('ENABLE_REAUTHENTICATION', 'True').strip().lower() != 'false'
+REAUTHENTICATION_MAX_AGE_KEY = 'auth.reauthentication_max_age'
+REAUTHENTICATION_MAX_AGE = os.getenv('REAUTHENTICATION_MAX_AGE', '5m').strip()
 
-if JWT_EXPIRES_IN == '-1':
-    log.warning(
-        "⚠️  SECURITY WARNING: JWT_EXPIRES_IN is set to '-1'\n"
-        '    See: https://docs.openwebui.com/reference/env-configuration\n'
-    )
+
+def reauthentication_seconds(value: str) -> int:
+    if not isinstance(value, str) or not re.fullmatch(r'(?:\d+(?:\.\d+)?(?:ms|s|m|h|d|w))+', value):
+        raise ValueError('Enter a reauthentication duration such as 5m or 1h.')
+    try:
+        seconds = int(parse_duration(value).total_seconds())
+    except OverflowError:
+        raise ValueError('Reauthentication duration is too large.') from None
+    if seconds < 1:
+        raise ValueError('Reauthentication duration must be at least 1 second.')
+    return seconds
+
+
+reauthentication_seconds(REAUTHENTICATION_MAX_AGE)
+
+ACCESS_TOKEN_MAX_AGE = os.getenv('ACCESS_TOKEN_MAX_AGE', '15m').strip()
+if not re.fullmatch(r'(?:\d+(?:\.\d+)?(?:ms|s|m|h|d|w))+', ACCESS_TOKEN_MAX_AGE):
+    raise ValueError('ACCESS_TOKEN_MAX_AGE must be a duration such as 5m or 15m')
+try:
+    ACCESS_TOKEN_MAX_AGE_SECONDS = int(parse_duration(ACCESS_TOKEN_MAX_AGE).total_seconds())
+except OverflowError:
+    raise ValueError('ACCESS_TOKEN_MAX_AGE is too large') from None
+if ACCESS_TOKEN_MAX_AGE_SECONDS < 1:
+    raise ValueError('ACCESS_TOKEN_MAX_AGE must be at least 1 second')
+
+# Keep the persisted keys so existing settings continue to apply.
+SESSION_MAX_AGE_KEY = 'auth.session_expiry'
+BROWSER_SESSION_MAX_AGE_KEY = 'auth.jwt_expiry'
+SESSION_MAX_AGE = os.getenv('SESSION_MAX_AGE', os.getenv('SESSION_EXPIRES_IN', '90d'))
+BROWSER_SESSION_MAX_AGE = os.getenv('BROWSER_SESSION_MAX_AGE', os.getenv('JWT_EXPIRES_IN', '4w'))
+BROWSER_SESSION_IDLE_TIMEOUT = os.getenv('BROWSER_SESSION_IDLE_TIMEOUT', '-1').strip()
+BROWSER_SESSION_IDLE_SECONDS = -1
+if BROWSER_SESSION_IDLE_TIMEOUT != '-1':
+    if not re.fullmatch(r'(?:\d+(?:\.\d+)?(?:ms|s|m|h|d|w))+', BROWSER_SESSION_IDLE_TIMEOUT):
+        raise ValueError('BROWSER_SESSION_IDLE_TIMEOUT must be -1 or a duration such as 30m')
+    BROWSER_SESSION_IDLE_SECONDS = int(parse_duration(BROWSER_SESSION_IDLE_TIMEOUT).total_seconds())
+    if BROWSER_SESSION_IDLE_SECONDS < 1:
+        raise ValueError('BROWSER_SESSION_IDLE_TIMEOUT must be at least 1 second')
 
 # OAuth config
 
@@ -2820,6 +2897,16 @@ FEISHU_CLIENT_SECRET = os.getenv('FEISHU_CLIENT_SECRET', '')
 FEISHU_OAUTH_SCOPE = os.getenv('FEISHU_OAUTH_SCOPE', 'contact:user.base:readonly')
 
 FEISHU_REDIRECT_URI = os.getenv('FEISHU_REDIRECT_URI', '')
+
+SAML_IDP_METADATA_URL = os.getenv('SAML_IDP_METADATA_URL', '')
+
+SAML_SP_ENTITY_ID = os.getenv('SAML_SP_ENTITY_ID', '')
+
+SAML_SP_CERT = os.getenv('SAML_SP_CERT', '')
+
+SAML_SP_PRIVATE_KEY = os.getenv('SAML_SP_PRIVATE_KEY', '')
+
+SAML_PROVIDER_NAME = os.getenv('SAML_PROVIDER_NAME', 'SSO')
 
 ENABLE_OAUTH_ROLE_MANAGEMENT = os.getenv('ENABLE_OAUTH_ROLE_MANAGEMENT', 'False').lower() == 'true'
 
@@ -3025,6 +3112,13 @@ async def load_oauth_providers():
         OAUTH_PROVIDERS['feishu'] = {
             'register': feishu_oauth_register,
             'sub_claim': 'user_id',
+        }
+
+    # The SAML routes are mounted only when the env var is set (see main.py)
+    if SAML_IDP_METADATA_URL and config.get('oauth.saml.idp_metadata_url'):
+        OAUTH_PROVIDERS['saml'] = {
+            'name': config.get('oauth.saml.provider_name'),
+            'protocol': 'saml',
         }
 
     configured_providers = []
@@ -3407,6 +3501,8 @@ DEFAULT_CONFIG = {
     'channels.enable': ENABLE_CHANNELS,
     'teams.enable': ENABLE_TEAMS,
     'tasks.enable': ENABLE_TASKS,
+    'canvas.enable': ENABLE_CANVAS,
+    'artifacts.enable': ENABLE_ARTIFACTS,
     'channels.encryption.enable': ENABLE_ENCRYPTED_CHANNELS,
     'apps.enable': ENABLE_APPS,
     'channels.model_response_mode': CHANNEL_MODEL_RESPONSE_MODE,
@@ -3416,6 +3512,7 @@ DEFAULT_CONFIG = {
     'calendar.caldav.enable': ENABLE_CALENDAR_CALDAV,
     'automations.enable': ENABLE_AUTOMATIONS,
     'automations.webhooks.enable': ENABLE_AUTOMATION_WEBHOOKS,
+    'tether.enable': ENABLE_TETHER,
     'subagents.enable': ENABLE_SUBAGENTS,
     'subagents.max_concurrent': SUBAGENTS_MAX_CONCURRENT,
     'subagents.max_async': SUBAGENTS_MAX_ASYNC,
@@ -3502,8 +3599,10 @@ DEFAULT_CONFIG = {
     'auth.enable_api_keys': ENABLE_API_KEYS,
     'auth.api_key.endpoint_restrictions': ENABLE_API_KEYS_ENDPOINT_RESTRICTIONS,
     'auth.api_key.allowed_endpoints': API_KEYS_ALLOWED_ENDPOINTS,
-    'auth.jwt_expiry': JWT_EXPIRES_IN,
-    'auth.session_expiry': SESSION_EXPIRES_IN,
+    ENABLE_REAUTHENTICATION_KEY: ENABLE_REAUTHENTICATION,
+    REAUTHENTICATION_MAX_AGE_KEY: REAUTHENTICATION_MAX_AGE,
+    SESSION_MAX_AGE_KEY: SESSION_MAX_AGE,
+    BROWSER_SESSION_MAX_AGE_KEY: BROWSER_SESSION_MAX_AGE,
     'auth.mfa.enable': ENABLE_MFA,
     'auth.mfa.allow_oauth_bypass': MFA_ALLOW_OAUTH_BYPASS,
     'auth.mfa.allow_trusted_header_bypass': MFA_ALLOW_TRUSTED_HEADER_BYPASS,
@@ -3546,6 +3645,11 @@ DEFAULT_CONFIG = {
     'oauth.feishu.client_secret': FEISHU_CLIENT_SECRET,
     'oauth.feishu.scope': FEISHU_OAUTH_SCOPE,
     'oauth.feishu.redirect_uri': FEISHU_REDIRECT_URI,
+    'oauth.saml.idp_metadata_url': SAML_IDP_METADATA_URL,
+    'oauth.saml.sp_entity_id': SAML_SP_ENTITY_ID,
+    'oauth.saml.sp_cert': SAML_SP_CERT,
+    'oauth.saml.sp_private_key': SAML_SP_PRIVATE_KEY,
+    'oauth.saml.provider_name': SAML_PROVIDER_NAME,
     'oauth.enable_role_mapping': ENABLE_OAUTH_ROLE_MANAGEMENT,
     'oauth.enable_group_mapping': ENABLE_OAUTH_GROUP_MANAGEMENT,
     'oauth.enable_group_creation': ENABLE_OAUTH_GROUP_CREATION,

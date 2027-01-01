@@ -54,6 +54,10 @@
 	let resolvedMaxHeight = maxHeight ?? DEFAULT_MAX_HEIGHT;
 	let lastContentHeight = 0;
 	let heightConstrained = false;
+	$: if (show) {
+		resolvedMaxHeight = effectiveMaxHeight;
+		schedulePositionUpdate();
+	}
 
 	/** Svelte action: moves the node to document.body and keeps it positioned as it resizes */
 	function portal(node: HTMLElement) {
@@ -66,6 +70,9 @@
 			schedulePositionUpdate();
 		});
 		resizeObserver.observe(node);
+
+		const triggerResizeObserver = new ResizeObserver(positionContent);
+		if (triggerEl) triggerResizeObserver.observe(anchorElement ?? triggerEl);
 
 		// Items can render after the menu opens, e.g. an async list.
 		const mutationObserver = role === 'menu' ? new MutationObserver(markMenuItems) : null;
@@ -81,6 +88,7 @@
 		return {
 			destroy() {
 				resizeObserver.disconnect();
+				triggerResizeObserver.disconnect();
 				mutationObserver?.disconnect();
 				window.removeEventListener('click', handleOutsideInteraction, true);
 				window.removeEventListener('dragstart', handleOutsideInteraction, true);
@@ -135,7 +143,11 @@
 	 */
 	function naturalContentHeight() {
 		if (!contentEl) return 0;
-		return Math.max(contentEl.scrollHeight || 0, contentEl.offsetHeight || 0);
+		const previousMaxHeight = contentEl.style.maxHeight;
+		contentEl.style.maxHeight = effectiveMaxHeight;
+		const height = Math.max(contentEl.scrollHeight || 0, contentEl.getBoundingClientRect().height);
+		contentEl.style.maxHeight = previousMaxHeight;
+		return height;
 	}
 
 	function visualViewportRect() {
@@ -168,6 +180,18 @@
 			openAbove = false;
 		}
 
+		const pane = (anchorElement ?? triggerEl)
+			.closest('[data-panel-group]')
+			?.getBoundingClientRect();
+		if (pane) {
+			const fitsAboveInPane = rect.top - Math.max(pane.top, 0) - sideOffset >= contentHeight;
+			const fitsBelowInPane =
+				Math.min(pane.bottom, window.innerHeight) - rect.bottom - sideOffset >= contentHeight;
+			if (openAbove ? !fitsAboveInPane && fitsBelowInPane : !fitsBelowInPane && fitsAboveInPane) {
+				openAbove = !openAbove;
+			}
+		}
+
 		if (openAbove) {
 			contentEl.style.bottom = `${window.innerHeight - rect.top + sideOffset}px`;
 			contentEl.style.top = 'auto';
@@ -182,11 +206,20 @@
 			resolvedMaxHeight = `min(${effectiveMaxHeight}, ${availableHeight}px)`;
 		}
 
-		// `align` is logical: in RTL, start is the trigger's right edge.
-		if ((align === 'end') !== (document.documentElement.dir === 'rtl')) {
+		const contentWidth = Math.max(
+			contentEl.scrollWidth || 0,
+			parseFloat(getComputedStyle(contentEl).width) || 0
+		);
+
+		if (align === 'center') {
+			// Centered on the trigger, kept on screen.
+			const left = rect.left + rect.width / 2 - contentWidth / 2;
+			contentEl.style.left = `${Math.max(16, Math.min(left, window.innerWidth - contentWidth - 16))}px`;
+			contentEl.style.right = 'auto';
+		} else if ((align === 'end') !== (document.documentElement.dir === 'rtl')) {
+			// `align` is logical: in RTL, start is the trigger's right edge.
 			let right = window.innerWidth - rect.right;
 			// Shift if overflowing left edge
-			const contentWidth = contentEl.offsetWidth || 0;
 			if (right + contentWidth > window.innerWidth) {
 				right = window.innerWidth - contentWidth - 16;
 			}
@@ -195,7 +228,6 @@
 		} else {
 			let left = rect.left;
 			// Shift if overflowing right edge
-			const contentWidth = contentEl.offsetWidth || 0;
 			if (left + contentWidth + 16 > window.innerWidth) {
 				left = window.innerWidth - contentWidth - 16;
 			}
@@ -227,6 +259,19 @@
 			openAbove = false;
 		}
 
+		const pane = (anchorElement ?? triggerEl)
+			.closest('[data-panel-group]')
+			?.getBoundingClientRect();
+		if (pane) {
+			const fitsAboveInPane =
+				rect.top - Math.max(pane.top, viewport.top + pad) - sideOffset >= contentHeight;
+			const fitsBelowInPane =
+				Math.min(pane.bottom, viewportBottom - pad) - rect.bottom - sideOffset >= contentHeight;
+			if (openAbove ? !fitsAboveInPane && fitsBelowInPane : !fitsBelowInPane && fitsAboveInPane) {
+				openAbove = !openAbove;
+			}
+		}
+
 		const availableHeight = Math.max(0, openAbove ? spaceAbove : spaceBelow);
 		const constrainedHeight = contentHeight
 			? Math.min(contentHeight, availableHeight)
@@ -234,7 +279,10 @@
 		const preferredTop = openAbove
 			? rect.top - constrainedHeight - sideOffset
 			: rect.bottom + sideOffset;
-		const contentWidth = Math.max(contentEl.scrollWidth || 0, contentEl.offsetWidth || 0);
+		const contentWidth = Math.max(
+			contentEl.scrollWidth || 0,
+			parseFloat(getComputedStyle(contentEl).width) || 0
+		);
 		const alignRight = (align === 'end') !== (document.documentElement.dir === 'rtl');
 		const preferredLeft = alignRight && contentWidth ? rect.right - contentWidth : rect.left;
 		const maxLeft = contentWidth ? viewportRight - contentWidth - pad : preferredLeft;
@@ -260,6 +308,7 @@
 	}
 
 	function positionContent() {
+		if (!show) return;
 		if (visualViewportAware) {
 			positionContentVisualViewport();
 		} else {

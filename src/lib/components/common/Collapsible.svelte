@@ -14,7 +14,6 @@
 
 	import ChevronUp from '../icons/ChevronUp.svelte';
 	import ChevronDown from '../icons/ChevronDown.svelte';
-	import Spinner from './Spinner.svelte';
 
 	dayjs.extend(duration);
 	dayjs.extend(relativeTime);
@@ -43,7 +42,7 @@
 		'w-fit py-1 text-[0.9375rem] text-base-500 hover:text-base-700 dark:hover:text-base-300 transition';
 
 	export let id = '';
-	export let title = null;
+	export let title: string | null = null;
 	export let attributes = null;
 	export let chevronClassName = 'size-3';
 	export let chevronStrokeWidth = '2.75';
@@ -86,12 +85,7 @@
 					: ''}
 			"
 			>
-				{#if attributes?.type === 'steps' && attributes?.done !== 'true' && !messageDone}
-					<div>
-						<Spinner className="size-4" />
-					</div>
-				{/if}
-				<!-- Shimmer sits on the text only; the spinner and chevron stay steady. -->
+				<!-- Shimmer sits on the text only; the chevron stays steady. -->
 				<div
 					class="flex-1 min-w-0 line-clamp-1 {attributes?.done &&
 					attributes?.done !== 'true' &&

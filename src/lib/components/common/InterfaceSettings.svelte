@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import {
 		canRegenerateResponses,
 		canUseCalls,
@@ -90,7 +91,6 @@
 	let renderMarkdownInAssistantMessages = true;
 	let expandDetails = false;
 	let reasoningPreviewOnly = false;
-	let keepReasoningAfterCompletion = false;
 	let collapseIntermediateSteps = false;
 	let chatHoverPreview = true;
 	let renderMarkdownInPreviews = true;
@@ -127,7 +127,6 @@
 	let iframeSandboxAllowSameOrigin = false;
 	let iframeSandboxAllowForms = true;
 	let iframeSandboxAllowDownloads = true;
-	let machinePreviewAllowSameOrigin = false;
 
 	let showManageFloatingActionButtonsModal = false;
 	let showManageImageCompressionModal = false;
@@ -200,7 +199,6 @@
 			'insertFollowUpPrompt',
 			'insertSuggestionPrompt',
 			'keepFollowUpPrompts',
-			'keepReasoningAfterCompletion',
 			'landingPageMode',
 			'machineFileDisplay',
 			'machinePreviewAllowSameOrigin',
@@ -229,7 +227,7 @@
 			'showFormattingToolbar',
 			'showInputSelections'
 		],
-		artifacts: [
+		previews: [
 			'detectArtifacts',
 			'iframeSandboxAllowDownloads',
 			'iframeSandboxAllowForms',
@@ -273,7 +271,7 @@
 			});
 
 			if (position) {
-				await updateUserInfo(localStorage.token, { location: position });
+				await updateUserInfo(getAccessToken(), { location: position });
 				toast.success($i18n.t('User location successfully retrieved.'));
 			} else {
 				userLocation = false;
@@ -454,7 +452,6 @@
 		renderMarkdownInAssistantMessages = currentSettings?.renderMarkdownInAssistantMessages ?? true;
 		expandDetails = currentSettings?.expandDetails ?? false;
 		reasoningPreviewOnly = currentSettings?.reasoningPreviewOnly ?? false;
-		keepReasoningAfterCompletion = currentSettings?.keepReasoningAfterCompletion ?? false;
 		collapseIntermediateSteps = currentSettings?.collapseIntermediateSteps ?? false;
 		chatHoverPreview = currentSettings?.chatHoverPreview ?? true;
 		renderMarkdownInPreviews = currentSettings?.renderMarkdownInPreviews ?? true;
@@ -480,10 +477,6 @@
 		iframeSandboxAllowSameOrigin = currentSettings?.iframeSandboxAllowSameOrigin ?? false;
 		iframeSandboxAllowForms = currentSettings?.iframeSandboxAllowForms ?? true;
 		iframeSandboxAllowDownloads = currentSettings?.iframeSandboxAllowDownloads ?? true;
-		machinePreviewAllowSameOrigin =
-			currentSettings?.machinePreviewAllowSameOrigin ??
-			currentSettings?.terminalPreviewAllowSameOrigin ??
-			false;
 
 		stylizedPdfExport = currentSettings?.stylizedPdfExport ?? true;
 
@@ -1627,35 +1620,6 @@
 			</p>
 		</div>
 
-		{#if reasoningPreviewOnly}
-			<div>
-				<div class={settingRowClass}>
-					<label
-						id="keep-reasoning-after-completion-label"
-						class={settingLabelClass}
-						for="keep-reasoning-after-completion-label-control"
-					>
-						{$i18n.t('settings.personal.interface.keepReasoningAfterCompletion.label')}
-					</label>
-
-					<div class={settingControlClass}>
-						<Switch
-							ariaLabelledbyId="keep-reasoning-after-completion-label"
-							tooltip={true}
-							bind:state={keepReasoningAfterCompletion}
-							inherited={isDefaultSetting('keepReasoningAfterCompletion')}
-							on:change={() => {
-								saveSettings({ keepReasoningAfterCompletion });
-							}}
-						/>
-					</div>
-				</div>
-				<p class={settingDescriptionClass}>
-					{$i18n.t('settings.personal.interface.keepReasoningAfterCompletion.description')}
-				</p>
-			</div>
-		{/if}
-
 		<div>
 			<div class={settingRowClass}>
 				<label id="always-expand-label" class={settingLabelClass} for="always-expand-label-control">
@@ -1794,33 +1758,6 @@
 					{$i18n.t('settings.personal.interface.machineFileDisplay.description')}
 				</p>
 			</div>
-
-			<div>
-				<div class={settingRowClass}>
-					<label
-						id="terminal-preview-allow-same-origin-label"
-						class={settingLabelClass}
-						for="terminal-preview-allow-same-origin-label-control"
-					>
-						{$i18n.t('settings.personal.interface.machinePreviewAllowSameOrigin.label')}
-					</label>
-
-					<div class={settingControlClass}>
-						<Switch
-							ariaLabelledbyId="terminal-preview-allow-same-origin-label"
-							tooltip={true}
-							bind:state={machinePreviewAllowSameOrigin}
-							inherited={isDefaultSetting('machinePreviewAllowSameOrigin')}
-							on:change={() => {
-								saveSettings({ machinePreviewAllowSameOrigin });
-							}}
-						/>
-					</div>
-				</div>
-				<p class={settingDescriptionClass}>
-					{$i18n.t('settings.personal.interface.machinePreviewAllowSameOrigin.description')}
-				</p>
-			</div>
 		{/if}
 
 		<div>
@@ -1944,7 +1881,7 @@
 
 				<button
 					id="enter-key-behavior-label-control"
-					aria-labelledby="enter-key-behavior-label"
+					aria-labelledby="enter-key-behavior-label ctrl-enter-to-send-state"
 					class={actionButtonClass}
 					on:click={() => {
 						togglectrlEnterToSend();
@@ -2128,25 +2065,25 @@
 
 	{#if ['settings.detect_artifacts', 'settings.iframe_sandbox_allow_scripts', 'settings.iframe_sandbox_allow_same_origin', 'settings.iframe_sandbox_allow_forms', 'settings.iframe_sandbox_allow_downloads'].some((id) => $visibleControls[id])}
 		<InterfaceSettingsSection
-			title={$i18n.t('settings.personal.interface.sections.artifacts.title')}
+			title={$i18n.t('settings.personal.interface.sections.previews.title')}
 			headingClass={sectionHeadingClass}
 			collapsible={externalSettings}
-			configured={configuredCount('artifacts', settingsValue)}
+			configured={configuredCount('previews', settingsValue)}
 		>
 			{#if $visibleControls['settings.detect_artifacts']}
 				<div>
 					<div class={settingRowClass}>
 						<label
-							id="detect-artifacts-label"
+							id="open-previews-label"
 							class={settingLabelClass}
-							for="detect-artifacts-label-control"
+							for="open-previews-label-control"
 						>
-							{$i18n.t('settings.personal.interface.detectArtifactsAutomatically.label')}
+							{$i18n.t('settings.personal.interface.openPreviewsAutomatically.label')}
 						</label>
 
 						<div class={settingControlClass}>
 							<Switch
-								ariaLabelledbyId="detect-artifacts-label"
+								ariaLabelledbyId="open-previews-label"
 								tooltip={true}
 								bind:state={detectArtifacts}
 								inherited={isDefaultSetting('detectArtifacts')}
@@ -2157,7 +2094,7 @@
 						</div>
 					</div>
 					<p class={settingDescriptionClass}>
-						{$i18n.t('settings.personal.interface.detectArtifactsAutomatically.description')}
+						{$i18n.t('settings.personal.interface.openPreviewsAutomatically.description')}
 					</p>
 				</div>
 			{/if}

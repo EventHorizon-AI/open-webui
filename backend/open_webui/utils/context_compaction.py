@@ -14,11 +14,13 @@ from open_webui.utils.chat_id import is_saved_chat_id
 from open_webui.utils.context_update import leading_context_update_pair
 from open_webui.utils.json_codec import JSONCodec
 from open_webui.utils.misc import (
+    add_or_update_system_message,
     convert_output_to_messages,
     get_content_from_message,
     get_last_user_message,
     get_message_list,
     get_system_message,
+    get_system_prompt_from_message,
     is_empty_reply,
 )
 from open_webui.utils.task import (
@@ -57,6 +59,7 @@ Summarize the conversation above that will be compacted out of the active chat c
 - Preserve the current task state, unresolved questions, and next steps.
 - Be factual and specific. Do not invent details.
 - Keep the summary concise, but complete enough for the assistant to continue without the removed messages.
+- Return only the summary as plain text. Do not call tools.
 
 ### Previous Summary:
 {{PREVIOUS_SUMMARY}}"""
@@ -85,7 +88,7 @@ async def split_messages(messages: list[dict], metadata: dict, system_prompt: st
     # Take the summary from the checkpoint (or from the current system block)
     # instead of metadata.
     summary = checkpoint_summary or existing_conversation_summary(system_messages)
-    system_prompt = system_prompt or (get_content_from_message(system_messages[0]) if system_messages else '')
+    system_prompt = system_prompt or (get_system_prompt_from_message(system_messages[0]) if system_messages else '')
     token_threshold = _resolve_token_threshold(config['token_threshold'], config['token_cap'], metadata)
     # Compaction starts early: at COMPACTION_TRIGGER_RATIO of the configured
     # threshold, so the context is summarized before it fully overflows.
@@ -366,7 +369,7 @@ def estimate_context_breakdown(form_data: dict, summary: str | None, model_syste
     model_system is the model's own system prompt, which provider routes add after this runs.
     """
     system_message = get_system_message(form_data.get('messages', []))
-    system_tokens = _estimate_tokens(get_content_from_message(system_message) or '') if system_message else 0
+    system_tokens = _estimate_tokens(get_system_prompt_from_message(system_message)) if system_message else 0
     # The summary rides in the system message as its last block.
     summary_tokens = _estimate_tokens(f'[CONVERSATION SUMMARY]\n{summary}') if summary else 0
     return {
@@ -483,6 +486,39 @@ def _apply_latest_summary_checkpoint(messages: list[dict]) -> tuple[list[dict], 
 
 
 CONVERSATION_SUMMARY_MARKER = '[CONVERSATION SUMMARY]'
+
+
+def upsert_conversation_summary(messages: list[dict], summary: str) -> list[dict]:
+    """Replace the previous summary in place, or append one to the system prompt.
+
+    Replaying a mid-turn checkpoint must produce the same single-summary system
+    prompt as the request that followed it. Keeping this block stable also
+    preserves the structure of cached multimodal/system content blocks.
+    """
+    summary_content = f'{CONVERSATION_SUMMARY_MARKER}\n{summary}'
+    for message_idx in range(len(messages) - 1, -1, -1):
+        message = messages[message_idx]
+        if message.get('role') != 'system':
+            continue
+        content = message.get('content')
+        if isinstance(content, str):
+            marker_idx = content.rfind(CONVERSATION_SUMMARY_MARKER)
+            if marker_idx != -1:
+                messages[message_idx] = {**message, 'content': f'{content[:marker_idx]}{summary_content}'}
+                return messages
+        elif isinstance(content, list):
+            for block_idx in range(len(content) - 1, -1, -1):
+                block = content[block_idx]
+                if not isinstance(block, dict) or block.get('type') != 'text' or not isinstance(block.get('text'), str):
+                    continue
+                marker_idx = block['text'].rfind(CONVERSATION_SUMMARY_MARKER)
+                if marker_idx != -1:
+                    blocks = list(content)
+                    blocks[block_idx] = {**block, 'text': f'{block["text"][:marker_idx]}{summary_content}'}
+                    messages[message_idx] = {**message, 'content': blocks}
+                    return messages
+
+    return add_or_update_system_message(summary_content, messages, append=True)
 
 
 def existing_conversation_summary(messages: list[dict]) -> str | None:
@@ -629,10 +665,7 @@ async def _generate_summary(
         raise ValueError('No available model for context compaction')
 
     summary_prompt_template = summary_prompt_template.strip() or DEFAULT_CONTEXT_COMPACTION_PROMPT
-    boundary_prefix = _message_prefix(messages[0])
-    has_unique_prefix = (
-        boundary_prefix and sum(_message_prefix(message) == boundary_prefix for message in [*compacted, *messages]) == 1
-    )
+    summary_prompt_template = await prompt_template(summary_prompt_template, user)
     # The text-only prompt formatter otherwise omits tool names and arguments.
     compacted, messages = list(compacted), list(messages)
     for group in (compacted, messages):
@@ -653,82 +686,51 @@ async def _generate_summary(
         prompt = replace_messages_variable(prompt, all_messages)
         prompt = replace_messages_variable(prompt, compacted, 'COMPACTED_MESSAGES')
         prompt = replace_messages_variable(prompt, messages, 'RECENT_MESSAGES')
-        prompt = prompt_variables_template(prompt, {'{{PREVIOUS_SUMMARY}}': summary or ''})
-        return await prompt_template(prompt, user)
+        return prompt_variables_template(prompt, {'{{PREVIOUS_SUMMARY}}': summary or ''})
 
     metadata = {
         **(request.state.metadata if hasattr(request.state, 'metadata') else {}),
         'task': 'context_compaction',
     }
 
-    # Replaying the chat request unchanged lets the provider read the history from its prompt cache.
-    # A repeated or transformed boundary cannot safely identify the history to discard.
-    if (
-        form_data
-        and compaction_model_id == model_id
-        and has_unique_prefix
-        and sum(_message_prefix(message) == boundary_prefix for message in form_data['messages']) == 1
-    ):
-        prompt = await render_prompt(
-            prompt_variables_template(
-                summary_prompt_template,
-                {
-                    '{{COMPACTED_MESSAGES}}': (
-                        'Every non-system message above before (excluding) the message beginning with '
-                        f'"{boundary_prefix}".'
-                    ),
-                    '{{RECENT_MESSAGES}}': (
-                        f'The message above beginning with "{boundary_prefix}" and every message after it.'
-                    ),
-                },
-            )
+    reuse_request = bool(form_data and compaction_model_id == model_id)
+    if reuse_request:
+        # The caller has already scoped this normalized request to the exact
+        # compaction prefix. Reuse its native messages and tool specs so their
+        # cached prefix, including the system prompt, remains intact.
+        prompt = await render_prompt(prompt_variables_template(summary_prompt_template, {'{{COMPACTED_MESSAGES}}': ''}))
+        summary_messages = [*copy.deepcopy(form_data['messages']), {'role': 'user', 'content': prompt}]
+    else:
+        summary_messages = await _build_summary_messages(
+            summary_prompt_template,
+            compacted,
+            summary,
+            user,
         )
+
+    if reuse_request:
+        # Keep the whole provider-facing request, not just messages and tools:
+        # tool choice, response format, Ollama options, and provider extensions
+        # can all participate in the serialized prompt/cache context.
+        payload = copy.deepcopy({key: value for key, value in form_data.items() if key not in {'messages', 'metadata'}})
+        payload.update(
+            model=compaction_model_id,
+            messages=summary_messages,
+            stream=False,
+            metadata=metadata,
+        )
+    else:
         payload = {
             'model': compaction_model_id,
-            'messages': [*copy.deepcopy(form_data['messages']), {'role': 'user', 'content': prompt}],
+            'messages': summary_messages,
             'stream': False,
             'metadata': metadata,
         }
-        if form_data.get('tools'):
-            payload['tools'] = copy.deepcopy(form_data['tools'])
-        try:
-            response = await generate_chat_completion(
-                request,
-                form_data=payload,
-                user=user,
-                bypass_system_prompt=bypass_system_prompt,
-            )
-        except Exception:
-            response = None
-        text = _response_text(response).strip()
-        if text:
-            return text
-
-    summary_messages = await _build_summary_messages(
-        summary_prompt_template,
-        compacted,
-        summary,
-        user,
-    )
-    payload = {
-        'model': compaction_model_id,
-        'messages': summary_messages,
-        'stream': False,
-        'metadata': metadata,
-    }
     response = await generate_chat_completion(
         request, form_data=payload, user=user, bypass_system_prompt=bypass_system_prompt
     )
     text = _response_text(response).strip()
     return text or _fallback_summary(summary, compacted)
-
-
-def _message_prefix(message: dict) -> str:
-    content = get_content_from_message(message) or ' '.join(
-        f'{tool_call["function"]["name"]}({tool_call["function"]["arguments"]})'
-        for tool_call in message.get('tool_calls') or []
-    )
-    return content.strip()[:200]
 
 
 def _response_text(response: Any) -> str:
@@ -768,7 +770,7 @@ def _estimate_messages_tokens(messages: list[dict]) -> int:
             for item in content:
                 if not isinstance(item, dict):
                     total += _estimate_tokens(item)
-                elif item.get('type') in {'image', 'image_url'}:
+                elif item.get('type') in {'image', 'image_url', 'input_audio', 'video_url'}:
                     total += 1000
                 else:
                     total += _estimate_tokens(item.get('text') or item.get('content') or item)

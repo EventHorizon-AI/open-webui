@@ -68,6 +68,8 @@ function buildMarkdownDisplayTokensStable(tokenList: any[] = []): MarkdownDispla
 	};
 
 	tokenList.forEach((token, index) => {
+		// List items render their own task checkbox.
+		if (token?.type === 'checkbox') return;
 		if (
 			token?.type === 'details' &&
 			token?.attributes?.type === 'tool_calls' &&
