@@ -2411,8 +2411,6 @@ Your entire response must be a single raw JSON object, without markdown fences, 
 
 REASONING_SUMMARY_CHUNK_SIZE = int(os.getenv('REASONING_SUMMARY_CHUNK_SIZE', '300'))
 
-REASONING_SUMMARY_HARD_MAX_UNITS = int(os.getenv('REASONING_SUMMARY_HARD_MAX_UNITS', '1200'))
-
 CONTEXT_COMPACTION_MODEL = os.getenv('CONTEXT_COMPACTION_MODEL', '')
 
 ENABLE_CONTEXT_COMPACTION = os.getenv('ENABLE_CONTEXT_COMPACTION', 'False').lower() == 'true'
@@ -3595,7 +3593,6 @@ DEFAULT_CONFIG = {
     'system_model.reasoning_summary.model': REASONING_SUMMARY_MODEL,
     'system_model.reasoning_summary.prompt_template': REASONING_SUMMARY_PROMPT_TEMPLATE,
     'system_model.reasoning_summary.chunk_size': REASONING_SUMMARY_CHUNK_SIZE,
-    'system_model.reasoning_summary.hard_max_units': REASONING_SUMMARY_HARD_MAX_UNITS,
     'auth.enable_api_keys': ENABLE_API_KEYS,
     'auth.api_key.endpoint_restrictions': ENABLE_API_KEYS_ENDPOINT_RESTRICTIONS,
     'auth.api_key.allowed_endpoints': API_KEYS_ALLOWED_ENDPOINTS,

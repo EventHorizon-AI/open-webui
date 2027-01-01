@@ -2,12 +2,12 @@
 Reasoning summarization task helpers.
 
 Streamed raw chain-of-thought is cut into sizable chunks (English words /
-CJK characters as units, double-newline-preferred boundaries with a hard cap)
+CJK characters as units, double-newline-preferred boundaries)
 and summarized on the task model so the user sees compact, titled summaries
 instead of the raw wall of text.
 
 Core flow is ported from the Reasoning Summarizer pipe (by EntropyYue):
-unit counting, chunk cutting with a hard cap, and the raw-chunk fallback when
+unit counting, chunk cutting, and the raw-chunk fallback when
 the task model is unavailable. Like the other tasks, the output format is a
 plain JSON object requested in the prompt and parsed best-effort.
 
@@ -111,18 +111,9 @@ def extract_json(text: str) -> dict[str, Any] | None:
     return obj if isinstance(obj, dict) else None
 
 
-def cut_chunk(buffer: str, chunk_size: int, hard_max_units: int, force: bool) -> tuple[str, str] | None:
-    """Cut the first ready chunk off ``buffer``; return ``(chunk, remainder)``.
-
-    ``force`` flushes the whole buffer (the tail). Otherwise a chunk is cut at
-    the configured size, preferring a double-newline boundary and falling back
-    to a hard cap at ``hard_max_units``.
-    """
-    if not buffer:
-        return None
-    if force:
-        return buffer, ''
-    if count_units(buffer) < chunk_size:
+def cut_chunk(buffer: str, chunk_size: int) -> tuple[str, str] | None:
+    """Cut one ready chunk, leaving any below-chunk tail in the remainder."""
+    if not buffer or count_units(buffer) < chunk_size:
         return None
 
     cut = prefix_cut_index(buffer, chunk_size)
@@ -131,13 +122,10 @@ def cut_chunk(buffer: str, chunk_size: int, hard_max_units: int, force: bool) ->
         end = sep + 2
         return buffer[:end], buffer[end:]
 
-    if count_units(buffer) >= hard_max_units:
-        hard = prefix_cut_index(buffer, hard_max_units)
-        ws = buffer.rfind(' ', 0, hard)
-        if ws <= 0:
-            ws = hard
-        return buffer[:ws], buffer[ws:].lstrip()
-    return None
+    ws = buffer.rfind(' ', 0, cut)
+    if ws <= 0:
+        ws = cut
+    return buffer[:ws], buffer[ws:].lstrip()
 
 
 # ---------------------------------------------------------------------------

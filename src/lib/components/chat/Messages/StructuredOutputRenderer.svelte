@@ -55,7 +55,8 @@
 	// Folds a reply's work into one row so only the text after its last tool
 	// call stays open, while streaming and after. `foldOutputSteps` keeps the
 	// reply unfolded whenever the user must still see or act on a step.
-	$: buildItems = buildOutputDisplayItems(output) as OutputDisplayItem[];
+	// Empty finished reasoning is dropped by `buildOutputDisplayItems`.
+	$: buildItems = buildOutputDisplayItems(output, false, done) as OutputDisplayItem[];
 	$: displayItems =
 		items ?? ($settings?.collapseIntermediateSteps ? foldOutputSteps(buildItems) : buildItems);
 

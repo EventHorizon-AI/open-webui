@@ -4764,24 +4764,15 @@ async def non_streaming_chat_response_handler(response, ctx):
 
                                         return chunk_summary_result(chunk_text, result)
 
-                                    # Cut ready chunks at the config threshold, then
-                                    # summarize the rest as the tail chunk. Chunks
-                                    # are summarized one at a time, in order.
+                                    # Ignore the below-chunk tail left after cutting.
                                     reasoning_chunk_size = (
                                         await Config.get('system_model.reasoning_summary.chunk_size') or 300
                                     )
-                                    reasoning_hard_max_units = (
-                                        await Config.get('system_model.reasoning_summary.hard_max_units') or 1200
-                                    )
 
                                     buffer = reasoning_content
-                                    while (
-                                        pair := cut_chunk(buffer, reasoning_chunk_size, reasoning_hard_max_units, False)
-                                    ) is not None:
+                                    while (pair := cut_chunk(buffer, reasoning_chunk_size)) is not None:
                                         chunk, buffer = pair
                                         reasoning_chunks.append(await summarize_chunk(chunk))
-                                    if buffer:
-                                        reasoning_chunks.append(await summarize_chunk(buffer))
 
                         response_output = []
                         if reasoning_content or reasoning_details or reasoning_chunks:
@@ -5529,9 +5520,6 @@ async def streaming_chat_response_handler(response, ctx):
                             reasoning_template = DEFAULT_REASONING_SUMMARY_PROMPT_TEMPLATE
 
                         reasoning_chunk_size = await Config.get('system_model.reasoning_summary.chunk_size') or 300
-                        reasoning_hard_max_units = (
-                            await Config.get('system_model.reasoning_summary.hard_max_units') or 1200
-                        )
                         reasoning_summary_enabled = True
 
             if reasoning_summary_enabled:
@@ -5577,28 +5565,7 @@ async def streaming_chat_response_handler(response, ctx):
                     if not delta:
                         return
                     reasoning_buffer += delta
-                    while (
-                        pair := cut_chunk(
-                            reasoning_buffer,
-                            reasoning_chunk_size,
-                            reasoning_hard_max_units,
-                            False,
-                        )
-                    ) is not None:
-                        chunk, reasoning_buffer = pair
-                        submit_reasoning_chunk(chunk)
-
-                def flush_reasoning_summarizer() -> None:
-                    """Submit the remaining buffer as one chunk (the tail)."""
-                    nonlocal reasoning_buffer
-
-                    pair = cut_chunk(
-                        reasoning_buffer,
-                        reasoning_chunk_size,
-                        reasoning_hard_max_units,
-                        True,
-                    )
-                    if pair:
+                    while (pair := cut_chunk(reasoning_buffer, reasoning_chunk_size)) is not None:
                         chunk, reasoning_buffer = pair
                         submit_reasoning_chunk(chunk)
 
@@ -5868,13 +5835,14 @@ async def streaming_chat_response_handler(response, ctx):
                                     }
                                 )
 
-                    async def drain_reasoning_summarizer(reasoning_item, flush_tail: bool):
-                        """Emit summaries before the reasoning block is closed."""
+                    async def drain_reasoning_summarizer(reasoning_item):
+                        """Discard the below-chunk tail and emit pending summaries."""
+                        nonlocal reasoning_buffer
+
                         if not (reasoning_summary_enabled and reasoning_summarizer_has_work()):
                             return
                         try:
-                            if flush_tail:
-                                flush_reasoning_summarizer()
+                            reasoning_buffer = ''
                             await emit_reasoning_chunk_summaries(reasoning_item, await reasoning_summarizer_drain())
                         except Exception:
                             # Never break the provider stream on a summary bug;
@@ -6207,7 +6175,7 @@ async def streaming_chat_response_handler(response, ctx):
                                             # The reasoning phase is over once the model starts emitting
                                             # tool calls, so close any still-open reasoning item.
                                             if output and output[-1].get('type') == 'reasoning':
-                                                await drain_reasoning_summarizer(output[-1], flush_tail=True)
+                                                await drain_reasoning_summarizer(output[-1])
 
                                             if (
                                                 output
@@ -6490,9 +6458,8 @@ async def streaming_chat_response_handler(response, ctx):
 
                                     if value:
                                         if reasoning_summary_enabled and reasoning_summarizer_has_work():
-                                            # First main-text delta: submit any remaining
-                                            # reasoning tail and wait for ALL queued summaries
-                                            # to be emitted in order before content is released.
+                                            # Discard the below-chunk tail and emit all queued
+                                            # summaries before releasing the main content.
                                             await drain_reasoning_summarizer(
                                                 next(
                                                     (
@@ -6502,7 +6469,6 @@ async def streaming_chat_response_handler(response, ctx):
                                                     ),
                                                     None,
                                                 ),
-                                                flush_tail=True,
                                             )
 
                                         if (
@@ -6720,9 +6686,9 @@ async def streaming_chat_response_handler(response, ctx):
                     await flush_pending_delta_data()
 
                     if output and output[-1].get('type') == 'reasoning':
-                        # Summarize the tail and emit every
-                        # remaining summary before the reasoning item is completed.
-                        await drain_reasoning_summarizer(output[-1], flush_tail=True)
+                        # Discard the incomplete tail and emit every remaining
+                        # summary before the reasoning item is completed.
+                        await drain_reasoning_summarizer(output[-1])
 
                     if output:
                         # Clean up the last message item

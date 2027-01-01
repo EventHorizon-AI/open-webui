@@ -16,7 +16,6 @@ from open_webui.config import (
     DEFAULT_TITLE_GENERATION_PROMPT_TEMPLATE,
     DEFAULT_VOICE_MODE_PROMPT_TEMPLATE,
     REASONING_SUMMARY_CHUNK_SIZE,
-    REASONING_SUMMARY_HARD_MAX_UNITS,
 )
 from open_webui.constants import ERROR_MESSAGES, TASKS
 from open_webui.models.config import Config
@@ -72,7 +71,6 @@ SYSTEM_MODEL_CONFIG_KEYS = {
     'REASONING_SUMMARY_MODEL': 'system_model.reasoning_summary.model',
     'REASONING_SUMMARY_PROMPT_TEMPLATE': 'system_model.reasoning_summary.prompt_template',
     'REASONING_SUMMARY_CHUNK_SIZE': 'system_model.reasoning_summary.chunk_size',
-    'REASONING_SUMMARY_HARD_MAX_UNITS': 'system_model.reasoning_summary.hard_max_units',
 }
 
 
@@ -159,7 +157,6 @@ class SystemModelConfigForm(BaseModel):
     REASONING_SUMMARY_MODEL: str = ''
     REASONING_SUMMARY_PROMPT_TEMPLATE: str
     REASONING_SUMMARY_CHUNK_SIZE: int | None = None
-    REASONING_SUMMARY_HARD_MAX_UNITS: int | None = None
 
 
 @router.post('/config/update')
@@ -167,15 +164,9 @@ async def update_system_model_config(request: Request, form_data: SystemModelCon
     data = form_data.model_dump()
     if data['AUTOCOMPLETE_GENERATION_INPUT_MAX_LENGTH'] is None:
         data['AUTOCOMPLETE_GENERATION_INPUT_MAX_LENGTH'] = AUTOCOMPLETE_GENERATION_INPUT_MAX_LENGTH
-    # Optional numeric reasoning_summary knobs fall back to their seeded
-    # defaults instead of persisting an invalid None.
-    for field, default in (
-        ('REASONING_SUMMARY_CHUNK_SIZE', REASONING_SUMMARY_CHUNK_SIZE),
-        ('REASONING_SUMMARY_HARD_MAX_UNITS', REASONING_SUMMARY_HARD_MAX_UNITS),
-    ):
-        data.setdefault(field, default)
-        if data[field] is None:
-            data[field] = default
+    # Do not persist an invalid null chunk size from older clients.
+    if data['REASONING_SUMMARY_CHUNK_SIZE'] is None:
+        data['REASONING_SUMMARY_CHUNK_SIZE'] = REASONING_SUMMARY_CHUNK_SIZE
     await Config.upsert(config_updates(data, SYSTEM_MODEL_CONFIG_KEYS))
     return await get_config_values(SYSTEM_MODEL_CONFIG_KEYS)
 
